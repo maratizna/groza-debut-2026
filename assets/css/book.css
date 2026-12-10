@@ -836,7 +836,7 @@ html[data-layout="single"] .spread__gutter { display: none; }
 
 .menu__foot {
   margin: clamp(20px, 3.6vh, 32px) 0 0;
-  font-size: 9px;
+  font-size: 11px;
   letter-spacing: .22em;
   text-transform: uppercase;
   color: rgba(236, 229, 238, .25);
@@ -947,62 +947,7 @@ html[data-layout="single"] .spread__gutter { display: none; }
 }
 
 /* ---------- loader ---------- */
-
-.loader {
-  position: fixed;
-  inset: 0;
-  z-index: 100;
-  display: grid;
-  place-content: center;
-  justify-items: center;
-  gap: 16px;
-  background:
-    radial-gradient(92% 72% at 50% 42%, #232954 0%, #12152f 62%, #0a0d1d 100%);
-  transition: opacity .85s var(--ease), visibility .85s;
-}
-
-.loader.is-done {
-  opacity: 0;
-  visibility: hidden;
-  pointer-events: none;
-}
-
-.loader__kicker,
-.loader__sub {
-  margin: 0;
-  font-size: 9px;
-  letter-spacing: .3em;
-  text-transform: uppercase;
-  color: rgba(243, 199, 194, .45);
-}
-
-.loader__title {
-  margin: 0;
-  font-family: var(--display);
-  font-size: clamp(38px, 6vw, 58px);
-  font-weight: 400;
-  line-height: 1;
-  letter-spacing: .3em;
-  text-indent: .15em;
-  color: var(--pink);
-}
-
-.loader__bar {
-  width: 132px;
-  height: 1px;
-  overflow: hidden;
-  background: rgba(243, 199, 194, .18);
-}
-
-.loader__bar span {
-  display: block;
-  width: 0;
-  height: 100%;
-  background: var(--pink);
-  transition: width .45s var(--ease);
-}
-
-.loader__sub { color: rgba(236, 229, 238, .35); }
+/* стили загрузчика лежат инлайном в index.html — ему нельзя ждать этот файл */
 
 /* ---------- компактный хром ---------- */
 

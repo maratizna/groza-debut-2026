@@ -775,7 +775,11 @@
       el.loaderBar.style.width = Math.round((done / first.length) * 100) + "%";
     }));
 
-    Promise.all([fonts, Promise.all(first.map(load))]).then(() => {
+    // не держим заставку дольше разумного: на медленной сети показываем книгу
+    // с blur-заглушками, а картинки продолжают догружаться
+    const cap = new Promise((res) => setTimeout(res, 1400));
+
+    Promise.race([Promise.all([fonts, Promise.all(first.map(load))]), cap]).then(() => {
       el.loaderBar.style.width = "100%";
       setTimeout(() => {
         root.dataset.screen = "ready";

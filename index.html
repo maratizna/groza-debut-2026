@@ -22,12 +22,15 @@
 <meta property="og:image:height" content="630">
 <meta name="twitter:card" content="summary_large_image">
 
+<!-- стили и прелоады: книга не мигает, шрифты приходят первыми -->
+<link rel="stylesheet" href="assets/css/book.css">
 <link rel="preload" as="font" type="font/woff2" href="assets/fonts/thaloria-regular.woff2" crossorigin>
 <link rel="preload" as="font" type="font/woff2" href="assets/fonts/alegreya-sc-400.woff2" crossorigin>
 <link rel="preload" as="image" href="assets/img/cover-front.webp" type="image/webp">
 <link rel="preload" as="image" href="assets/img/p01.webp" type="image/webp">
 <link rel="preload" as="image" href="assets/img/p02.webp" type="image/webp">
 
+<!-- режим книги — до первой отрисовки, чтобы не мигало -->
 <script>
 (function () {
   try {
@@ -41,7 +44,50 @@
   }
 })();
 </script>
-<link rel="stylesheet" href="assets/css/book.css">
+<style>
+/* загрузчик и фон живут в самой странице: первая отрисовка не ждёт book.css */
+html { background: #0b0e1f; color-scheme: dark; }
+body { margin: 0; background: #0b0e1f; font-family: "Alegreya SC", Georgia, serif; }
+.loader {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 16px;
+  background: radial-gradient(92% 72% at 50% 42%, #232954 0%, #12152f 62%, #0a0d1d 100%);
+  transition: opacity .85s cubic-bezier(.22, .61, .36, 1), visibility .85s;
+}
+.loader.is-done { opacity: 0; visibility: hidden; pointer-events: none; }
+.loader__kicker,
+.loader__sub {
+  margin: 0;
+  font-size: 12px;
+  letter-spacing: .3em;
+  text-transform: uppercase;
+  color: rgba(243, 199, 194, .45);
+}
+.loader__title {
+  margin: 0;
+  font-family: "Thaloria", Georgia, serif;
+  font-size: clamp(38px, 6vw, 58px);
+  font-weight: 400;
+  line-height: 1;
+  letter-spacing: .3em;
+  text-indent: .15em;
+  color: #f3c7c2;
+}
+.loader__bar { width: 132px; height: 1px; overflow: hidden; background: rgba(243, 199, 194, .18); }
+.loader__bar span {
+  display: block;
+  width: 0;
+  height: 100%;
+  background: #f3c7c2;
+  transition: width .45s cubic-bezier(.22, .61, .36, 1);
+}
+.loader__sub { color: rgba(236, 229, 238, .35); }
+</style>
 </head>
 <body>
 <div class="app" id="app" data-screen="loading">
