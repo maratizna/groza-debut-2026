@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="ru" data-mode="spread">
+<html lang="ru" data-layout="spread" data-screen="loading">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
@@ -22,6 +22,8 @@
 <meta property="og:image:height" content="630">
 <meta name="twitter:card" content="summary_large_image">
 
+<link rel="preload" as="font" type="font/woff2" href="assets/fonts/thaloria-regular.woff2" crossorigin>
+<link rel="preload" as="font" type="font/woff2" href="assets/fonts/alegreya-sc-400.woff2" crossorigin>
 <link rel="preload" as="image" href="assets/img/cover-front.webp" type="image/webp">
 <link rel="preload" as="image" href="assets/img/p01.webp" type="image/webp">
 <link rel="preload" as="image" href="assets/img/p02.webp" type="image/webp">
@@ -29,10 +31,13 @@
 <script>
 (function () {
   try {
-    var fine = window.matchMedia("(min-width: 1024px) and (min-height: 560px) and (pointer: fine)").matches;
-    document.documentElement.setAttribute("data-mode", fine ? "spread" : "page");
+    var wide = window.matchMedia("(min-width: 900px) and (min-height: 520px) and (orientation: landscape)").matches;
+    var saved = null;
+    try { saved = window.localStorage.getItem("groza:layout"); } catch (e) {}
+    var layout = (saved === "single" || saved === "spread") ? saved : (wide ? "spread" : "single");
+    document.documentElement.setAttribute("data-layout", layout);
   } catch (e) {
-    document.documentElement.setAttribute("data-mode", "page");
+    document.documentElement.setAttribute("data-layout", "single");
   }
 })();
 </script>
@@ -48,12 +53,21 @@
     <p class="loader__sub">(не)одинокие</p>
   </div>
 
+  <div class="bleed" aria-hidden="true">
+    <div class="bleed__layer" id="bleedA"></div>
+    <div class="bleed__layer" id="bleedB"></div>
+  </div>
+
   <header class="topbar">
-    <a class="brand" href="#p0" id="brand" aria-label="Гроза. Вернуться к обложке">
+    <a class="brand" href="#p1" id="brand" aria-label="Гроза. Вернуться к обложке">
       <span class="brand__mark">ГРОЗА</span>
       <span class="brand__sub">(не)одинокие · дебют соцфака 2026</span>
     </a>
     <div class="topbar__right">
+      <button class="iconbtn iconbtn--mode" id="modeBtn" type="button" aria-label="Переключить на разворот из двух страниц" title="Разворот из двух страниц">
+        <svg class="iconbtn__spread" viewBox="0 0 24 24" width="17" height="17" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.1"><rect x="2.5" y="5" width="8.4" height="14" rx=".6"/><rect x="13.1" y="5" width="8.4" height="14" rx=".6"/></svg>
+        <svg class="iconbtn__single" viewBox="0 0 24 24" width="17" height="17" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.1"><rect x="7.6" y="5" width="9" height="14" rx=".6"/></svg>
+      </button>
       <span class="chapter" id="chapter" aria-hidden="true">Обложка</span>
       <button class="textbtn" id="menuBtn" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="menu">Содержание</button>
     </div>
@@ -62,28 +76,33 @@
   <main class="stage" id="stage">
     <div class="book" id="book">
       <div class="book__floor" aria-hidden="true"></div>
+      <div class="book__shadow" aria-hidden="true"></div>
+
       <div class="spread" id="spread">
-        <figure class="page page--left">
-          <img id="pageLeft" alt="" width="1500" height="1500" decoding="async">
+        <figure class="page page--left" id="pageLeftFig">
+          <img id="pageLeft" alt="" width="1800" height="1800" decoding="async">
         </figure>
-        <figure class="page page--right">
-          <img id="pageRight" alt="" width="1500" height="1500" decoding="async">
+        <figure class="page page--right" id="pageRightFig">
+          <img id="pageRight" alt="" width="1800" height="1800" decoding="async">
         </figure>
         <div class="spread__gutter" aria-hidden="true"></div>
       </div>
 
       <div class="solo" id="solo">
-        <img id="soloImg" alt="" width="1500" height="1500" decoding="async">
+        <img id="soloImg" alt="" width="1800" height="1800" decoding="async">
       </div>
 
       <div class="leaf" id="leaf" aria-hidden="true">
-        <div class="leaf__face leaf__face--front"><img id="leafFront" alt="" width="1500" height="1500" decoding="async"></div>
-        <div class="leaf__face leaf__face--back"><img id="leafBack" alt="" width="1500" height="1500" decoding="async"></div>
+        <div class="leaf__face leaf__face--front"><img id="leafFront" alt="" width="1800" height="1800" decoding="async"></div>
+        <div class="leaf__face leaf__face--back"><img id="leafBack" alt="" width="1800" height="1800" decoding="async"></div>
         <div class="leaf__sheen"></div>
+        <div class="leaf__cast"></div>
       </div>
-    </div>
 
-    <div class="rail" id="rail" aria-label="Страницы книги"></div>
+      <button class="zoomfab" id="zoomFab" type="button" aria-label="Приблизить страницу" title="Приблизить">
+        <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.2"><circle cx="10.6" cy="10.6" r="6.4"/><path d="M15.4 15.4l4.1 4.1M8 10.6h5.2M10.6 8v5.2"/></svg>
+      </button>
+    </div>
 
     <button class="edge edge--prev" id="prevZone" type="button" aria-label="Назад">
       <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1" stroke-linecap="round"><path d="M15 5l-7 7 7 7"/></svg>
@@ -99,7 +118,7 @@
     </button>
 
     <div class="dock__center">
-      <div class="ticks" id="ticks" role="group" aria-label="Переход к развороту"></div>
+      <div class="ticks" id="ticks" role="group" aria-label="Переход к главе"></div>
       <p class="folio" id="folio">
         <span class="folio__text" id="folioText" aria-live="polite">Обложка</span>
         <button class="folio-action" id="folioAction" type="button" hidden></button>
@@ -123,6 +142,21 @@
       <p class="menu__foot">Соцфак · 2026</p>
     </div>
   </section>
+
+  <div class="zoom" id="zoom" role="dialog" aria-modal="true" aria-label="Просмотр страницы" hidden>
+    <div class="zoom__stage" id="zoomStage">
+      <img class="zoom__img" id="zoomImg" alt="" draggable="false">
+    </div>
+    <div class="zoom__bar">
+      <button class="zoom__btn" id="zoomOut" type="button" aria-label="Уменьшить">−</button>
+      <button class="zoom__pct" id="zoomPct" type="button" aria-label="Сбросить масштаб">100%</button>
+      <button class="zoom__btn" id="zoomIn" type="button" aria-label="Увеличить">+</button>
+      <button class="zoom__close" id="zoomClose" type="button" aria-label="Закрыть просмотр">
+        <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.1"><path d="M5 5l14 14M19 5L5 19"/></svg>
+        <span>Закрыть</span>
+      </button>
+    </div>
+  </div>
 
 </div>
 

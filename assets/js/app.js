@@ -1,916 +1,792 @@
-/* ГРОЗА · (НЕ)ОДИНОКИЕ — логика книги.
-   Две подачи одной и той же книги:
-   spread — разворот на две страницы с 3D-переворотом листа (настольные браузеры);
-   page   — горизонтальная лента по одной странице со scroll-snap (телефоны). */
+/* ГРОЗА · (НЕ)ОДИНОКИЕ — движок книги
+   Один и тот же набор страниц живёт в двух режимах:
+   spread — разворот из двух страниц с 3D-переворотом листа,
+   single — по одной странице (телефон / планшет / окно поуже). */
 
-(function () {
+(() => {
   "use strict";
 
-  var doc = document;
-  var $ = function (sel) { return doc.querySelector(sel); };
+  const $ = (id) => document.getElementById(id);
+  const root = document.documentElement;
 
-  var pages = window.BOOK_PAGES || [];
-  var chapters = window.BOOK_CHAPTERS || [];
-  var LAST = pages.length ? pages.length - 1 : 15;
-  var LAST_SPREAD = 8;
+  const PAGES = Array.isArray(window.BOOK_PAGES) ? window.BOOK_PAGES : [];
+  const CHAPTERS = Array.isArray(window.BOOK_CHAPTERS) ? window.BOOK_CHAPTERS : [];
+  const N = PAGES.length;
+  if (!N) return;
 
-  var app = $("#app");
-  var loader = $("#loader");
-  var loaderBar = $("#loaderBar");
-  var brand = $("#brand");
-  var chapterEl = $("#chapter");
-  var menuBtn = $("#menuBtn");
-  var stage = $("#stage");
-  var book = $("#book");
-  var spread = $("#spread");
-  var pageLeft = $("#pageLeft");
-  var pageRight = $("#pageRight");
-  var solo = $("#solo");
-  var soloImg = $("#soloImg");
-  var folioText = $("#folioText");
-  var folioAction = $("#folioAction");
-  var leaf = $("#leaf");
-  var leafFront = $("#leafFront");
-  var leafBack = $("#leafBack");
-  var rail = $("#rail");
-  var prevZone = $("#prevZone");
-  var nextZone = $("#nextZone");
-  var prevBtn = $("#prevBtn");
-  var nextBtn = $("#nextBtn");
-  var ticksEl = $("#ticks");
-  var folioEl = $("#folio");
-  var menu = $("#menu");
-  var menuList = $("#menuList");
-  var menuClose = $("#menuClose");
+  /* 0 — обложка, 1..LAST-1 — развороты, LAST — задняя обложка */
+  const LAST = 1 + Math.max(0, (N - 2) / 2);
+  const REDUCED = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
-  var motionQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
-  var reduced = motionQuery.matches;
-  var TURN = reduced ? 1 : 950;
-  var SLIDE = reduced ? 1 : 470;
-  var EASE_TURN = "cubic-bezier(.46,.03,.3,1)";
-  var EASE_SLIDE = "cubic-bezier(.32,.72,.28,1)";
+  const el = {
+    app: $("app"), loader: $("loader"), loaderBar: $("loaderBar"),
+    book: $("book"), spread: $("spread"), leaf: $("leaf"),
+    leftFig: $("pageLeftFig"), rightFig: $("pageRightFig"),
+    bleedA: $("bleedA"), bleedB: $("bleedB"),
+    left: $("pageLeft"), right: $("pageRight"),
+    leafFront: $("leafFront"), leafBack: $("leafBack"),
+    solo: $("solo"), soloImg: $("soloImg"),
+    chapter: $("chapter"), modeBtn: $("modeBtn"), menuBtn: $("menuBtn"),
+    prevBtn: $("prevBtn"), nextBtn: $("nextBtn"), ticks: $("ticks"),
+    folioText: $("folioText"), folioAction: $("folioAction"),
+    menu: $("menu"), menuList: $("menuList"), menuClose: $("menuClose"),
+    zoom: $("zoom"), zoomStage: $("zoomStage"), zoomImg: $("zoomImg"),
+    zoomOut: $("zoomOut"), zoomIn: $("zoomIn"), zoomPct: $("zoomPct"), zoomClose: $("zoomClose"),
+    zoomFab: $("zoomFab"), stage: $("stage"),
+    prevZone: $("prevZone"), nextZone: $("nextZone"), brand: $("brand")
+  };
 
-  var mode = doc.documentElement.getAttribute("data-mode") === "page" ? "page" : "spread";
-  var state = 0;
-  var page = 0;
-  var busy = false;
-  var started = false;
-  var bootAt = performance.now();
+  /* вторая «полка» для одиночного режима: кроссфейд между страницами */
+  const soloB = document.createElement("img");
+  soloB.alt = "";
+  soloB.decoding = "async";
+  soloB.width = 1800;
+  soloB.height = 1800;
+  el.solo.appendChild(soloB);
+  const SOLO = [el.soloImg, soloB];
+  const BLEED = [el.bleedA, el.bleedB];
+  let bleedFront = 0;
 
-  var ICON_ARROW = '<svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.2"><path d="M4 12h15M13 6l6 6-6 6"/></svg>';
-  var ICON_RESTART = '<svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.2"><path d="M4 12a8 8 0 1 0 2.4-5.7M4 4v5h5"/></svg>';
+  const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
+  const pad = (n) => String(n).padStart(2, "0");
+  const srcOf = (i) => "assets/img/" + PAGES[i].file;
 
-  /* ---------- картинки: blur-up ---------- */
+  let layout = root.dataset.layout === "single" ? "single" : "spread";
+  let state = 0;
+  let busy = false;
+  let queued = 0;
+  let soloFront = 0;
+  let pinned = false;
+  let suppressClick = false;
 
-  var IMG_BASE = "assets/img/";
-  var preloaded = new Map();
-  var tokenSeq = 0;
+  const maxState = () => (layout === "single" ? N - 1 : LAST);
 
-  function preload(i) {
-    if (!pages[i]) return Promise.resolve(false);
-    if (preloaded.has(i)) return preloaded.get(i);
-    var promise = new Promise(function (resolve) {
-      var im = new Image();
-      im.onload = function () { resolve(true); };
-      im.onerror = function () { resolve(false); };
-      im.src = IMG_BASE + pages[i].file;
+  /* ---------------- изображения ---------------- */
+
+  const preloads = new Map();
+
+  function load(i) {
+    if (i == null || !PAGES[i]) return Promise.resolve();
+    const src = srcOf(i);
+    let p = preloads.get(src);
+    if (p) return p;
+    p = new Promise((resolve) => {
+      const im = new Image();
+      im.onload = im.onerror = () => resolve();
+      im.src = src;
     });
-    preloaded.set(i, promise);
-    return promise;
+    preloads.set(src, p);
+    return p;
   }
 
-  function assign(img, i) {
-    if (!img || i == null || !pages[i]) return;
-    var key = String(i);
-    if (img.dataset.page === key) return;
-    var data = pages[i];
-    var token = String(++tokenSeq);
-    img.dataset.page = key;
-    img.dataset.token = token;
-    img.alt = data.alt || "";
-
-    var holder = img.parentElement;
-    if (holder) {
-      holder.style.backgroundImage = 'url("' + data.ph + '")';
-      holder.style.backgroundSize = "cover";
-      holder.style.backgroundPosition = "center";
+  function setImg(img, idx) {
+    if (idx == null || !PAGES[idx]) {
+      img.removeAttribute("src");
+      img.style.backgroundImage = "none";
+      img.alt = "";
+      img.dataset.idx = "";
+      img.classList.remove("is-loaded");
+      return;
     }
-
+    const page = PAGES[idx];
+    img.style.backgroundImage = 'url("' + page.ph + '")';
+    if (img.dataset.idx === String(idx)) return;
+    img.dataset.idx = String(idx);
+    img.alt = page.alt || "";
     img.classList.remove("is-loaded");
-    img.src = IMG_BASE + data.file;
-
-    var reveal = function () {
-      if (img.dataset.token === token) img.classList.add("is-loaded");
-    };
-    if (img.complete && img.naturalWidth) reveal();
-    else img.addEventListener("load", reveal, { once: true });
+    img.src = srcOf(idx);
+    if (img.complete && img.naturalWidth) img.classList.add("is-loaded");
   }
 
-  /* ---------- базовые сцены ---------- */
+  [el.left, el.right, el.soloImg, soloB].forEach((img) => {
+    img.addEventListener("load", () => img.classList.add("is-loaded"));
+  });
 
-  function setPageImg(img, i) {
-    var fig = img.parentElement;
-    if (i == null || !pages[i]) {
-      fig.style.visibility = "hidden";
-      return;
+  /* ---------------- отрисовка ---------------- */
+
+  function paintSpread(st) {
+    el.book.dataset.state = String(st);
+    if (st === 0) {
+      setImg(el.left, null);
+      el.leftFig.classList.add("is-empty");
+      setImg(el.right, 0);
+      el.rightFig.classList.remove("is-empty");
+    } else if (st === LAST) {
+      setImg(el.left, N - 1);
+      el.leftFig.classList.remove("is-empty");
+      setImg(el.right, null);
+      el.rightFig.classList.add("is-empty");
+    } else {
+      setImg(el.left, 2 * st - 1);
+      el.leftFig.classList.remove("is-empty");
+      setImg(el.right, 2 * st);
+      el.rightFig.classList.remove("is-empty");
     }
-    fig.style.visibility = "";
-    assign(img, i);
+    el.leaf.style.visibility = "hidden";
+    el.leaf.style.transform = "";
+    el.spread.style.transform = "";
   }
 
-  function showSpread(left, right) {
-    solo.style.display = "none";
-    spread.style.display = "flex";
-    setPageImg(pageLeft, left);
-    setPageImg(pageRight, right);
-  }
+  function paintSolo(st, dir) {
+    el.book.dataset.state = String(st);
+    const incoming = SOLO[soloFront ^ 1];
+    const outgoing = SOLO[soloFront];
 
-  function showSolo(i) {
-    spread.style.display = "none";
-    solo.style.display = "block";
-    solo.classList.toggle("is-cover", i === 0);
-    solo.classList.toggle("is-back", i === LAST);
-    assign(soloImg, i);
-  }
+    setImg(incoming, st);
+    paintBleed(st);
 
-  function applyState(s) {
-    leaf.style.visibility = "hidden";
-    book.style.transform = "";
-    if (s <= 0) showSolo(0);
-    else if (s >= LAST_SPREAD) showSolo(LAST);
-    else showSpread(2 * s - 1, 2 * s);
-  }
-
-  function stateFromPage(p) {
-    if (p <= 0) return 0;
-    if (p >= LAST) return LAST_SPREAD;
-    return Math.ceil(p / 2);
-  }
-
-  function pageFromState(s) {
-    if (s <= 0) return 0;
-    if (s >= LAST_SPREAD) return LAST;
-    return 2 * s - 1;
-  }
-
-  function wait(ms) {
-    return new Promise(function (resolve) { setTimeout(resolve, ms); });
-  }
-
-  function animate(el, from, to, duration, easing) {
-    el.style.transform = from;
-    if (duration <= 1) {
-      el.style.transform = to;
-      return Promise.resolve();
-    }
-    var anim = el.animate(
-      [{ transform: from }, { transform: to }],
-      { duration: duration, easing: easing || EASE_TURN, fill: "forwards" }
-    );
-    return anim.finished.catch(function () {}).then(function () {
-      anim.cancel();
-      el.style.transform = to;
-    });
-  }
-
-  /* ---------- обложки: книга «встаёт» по центру при открытии ---------- */
-
-  async function animateCover(opening) {
-    var bookFrom = opening ? "translateX(-25%)" : "translateX(0)";
-    var bookTo = opening ? "translateX(0)" : "translateX(-25%)";
-    var leafFrom = opening ? "rotateY(0deg)" : "rotateY(-180deg)";
-    var leafTo = opening ? "rotateY(-180deg)" : "rotateY(0deg)";
-
-    book.style.transform = bookFrom;
-    leaf.style.transform = leafFrom;
-
-    if (TURN <= 1) {
-      book.style.transform = bookTo;
-      leaf.style.transform = leafTo;
+    if (!dir || REDUCED) {
+      outgoing.style.opacity = "0";
+      outgoing.style.transform = "none";
+      incoming.style.opacity = "1";
+      incoming.style.transform = "none";
+      soloFront ^= 1;
       return;
     }
 
-    var bookAnim = book.animate(
-      [{ transform: bookFrom }, { transform: bookTo }],
-      { duration: TURN, easing: EASE_TURN, fill: "forwards" }
+    incoming.style.opacity = "1";
+    incoming.style.transform = "none";
+    outgoing.style.opacity = "0";
+    outgoing.style.transform = "none";
+
+    const inA = incoming.animate(
+      [
+        { opacity: 0, transform: "translateX(" + dir * 7 + "%) scale(.992)" },
+        { opacity: 1, transform: "translateX(0) scale(1)" }
+      ],
+      { duration: 380, easing: "cubic-bezier(.22,.61,.36,1)" }
     );
-    var leafAnim = leaf.animate(
-      [{ transform: leafFrom }, { transform: leafTo }],
-      { duration: TURN, easing: EASE_TURN, fill: "forwards" }
+    inA.onfinish = () => inA.cancel();
+
+    const outA = outgoing.animate(
+      [
+        { opacity: 1, transform: "translateX(0) scale(1)" },
+        { opacity: 0, transform: "translateX(" + dir * -5 + "%) scale(.986)" }
+      ],
+      { duration: 300, easing: "cubic-bezier(.4,0,.6,1)" }
     );
+    outA.onfinish = () => outA.cancel();
 
-    await Promise.all([
-      bookAnim.finished.catch(function () {}),
-      leafAnim.finished.catch(function () {})
-    ]);
-
-    bookAnim.cancel();
-    leafAnim.cancel();
-    book.style.transform = bookTo;
-    leaf.style.transform = leafTo;
+    soloFront ^= 1;
   }
 
-  async function openFrontCover() {
-    solo.style.display = "none";
-    showSpread(null, 2);
-    assign(leafFront, 0);
-    assign(leafBack, 1);
-    leaf.style.visibility = "visible";
-
-    await animateCover(true);
-
-    showSpread(1, 2);
-    leaf.style.visibility = "hidden";
-    book.style.transform = "";
-    state = 1;
-    chrome();
-    writeHash(pageFromState(1));
+  /* мягкий свет страницы на фоне — только в режиме одной страницы */
+  function paintBleed(st) {
+    if (layout !== "single" || !BLEED[0]) return;
+    const lay = BLEED[bleedFront ^ 1];
+    lay.style.backgroundImage = 'url("' + srcOf(st) + '")';
+    lay.classList.add("is-on");
+    BLEED[bleedFront].classList.remove("is-on");
+    bleedFront ^= 1;
   }
 
-  async function closeFrontCover() {
-    showSpread(null, 2);
-    assign(leafFront, 0);
-    assign(leafBack, 1);
-    leaf.style.visibility = "visible";
-
-    await animateCover(false);
-
-    showSolo(0);
-    book.style.transform = "";
-    leaf.style.visibility = "hidden";
-    state = 0;
-    chrome();
-    writeHash(0);
+  function shiftOf(st) {
+    if (layout !== "spread") return 0;
+    if (st === 0) return -25;
+    if (st === LAST) return 25;
+    return 0;
   }
 
-  /* ---------- перелистывание ---------- */
+  /* ---------------- переворот листа ---------------- */
 
-  async function stepForward() {
-    if (busy || state >= LAST_SPREAD) return;
+  async function turnTo(dir) {
+    if (busy) { queued = dir; return; }
+    const cur = state;
+    const next = cur + dir;
+    if (next < 0 || next > LAST) return;
+
     busy = true;
-    var from = state;
-    var to = from + 1;
+    const frontIdx = dir > 0 ? (cur === 0 ? 0 : 2 * cur) : 2 * (cur - 1);
+    const backIdx = frontIdx + 1;
+    const rightIdx = dir > 0 ? (next <= LAST - 1 ? 2 * next : null) : (cur <= LAST - 1 ? 2 * cur : null);
+    const leftIdx = dir > 0 ? (cur >= 1 ? 2 * cur - 1 : null) : (next >= 1 ? 2 * next - 1 : null);
 
-    if (from === 0) {
-      await openFrontCover();
-    } else if (from === LAST_SPREAD - 1) {
-      await closeBook();
-    } else {
-      var curLeft = 2 * from - 1;
-      var curRight = 2 * from;
-      var nextLeft = 2 * to - 1;
-      var nextRight = 2 * to;
+    await Promise.all([load(frontIdx), load(backIdx)]);
 
-      showSpread(curLeft, nextRight);
-      assign(leafFront, curRight);
-      assign(leafBack, nextLeft);
-      leaf.style.transform = "rotateY(0deg)";
-      leaf.style.visibility = "visible";
+    setImg(el.leafFront, frontIdx);
+    setImg(el.leafBack, backIdx);
 
-      await animate(leaf, "rotateY(0deg)", "rotateY(-180deg)", TURN);
+    setImg(el.right, rightIdx);
+    el.rightFig.classList.toggle("is-empty", rightIdx == null);
+    setImg(el.left, leftIdx);
+    el.leftFig.classList.toggle("is-empty", leftIdx == null);
 
-      showSpread(nextLeft, nextRight);
-      leaf.style.visibility = "hidden";
-      state = to;
-      chrome();
-      writeHash(pageFromState(to));
+    const from = dir > 0 ? 0 : -180;
+    const to = dir > 0 ? -180 : 0;
+    el.leaf.style.visibility = "visible";
+    el.leaf.style.transform = "rotateY(" + from + "deg)";
+    void el.leaf.offsetWidth;
+
+    const dur = REDUCED ? 1 : 780;
+    const leafA = el.leaf.animate(
+      [{ transform: "rotateY(" + from + "deg)" }, { transform: "rotateY(" + to + "deg)" }],
+      { duration: dur, easing: "cubic-bezier(.46,.02,.22,1)" }
+    );
+
+    const a = shiftOf(cur);
+    const b = shiftOf(next);
+    let slideA = null;
+    if (a !== b) {
+      const opening = cur === 0;
+      slideA = el.spread.animate(
+        [{ transform: "translateX(" + a + "%)" }, { transform: "translateX(" + b + "%)" }],
+        {
+          duration: REDUCED ? 1 : (opening ? 320 : 420),
+          delay: REDUCED ? 0 : (opening ? 0 : 330),
+          easing: "cubic-bezier(.4,.05,.2,1)",
+          fill: "both"
+        }
+      );
     }
 
+    try {
+      await leafA.finished;
+    } catch (e) { /* отменено — просто дорисуем состояние */ }
+
+    leafA.cancel();
+    if (slideA) slideA.cancel();
+
+    state = next;
+    if (layout === "spread") paintSpread(next);
     busy = false;
-  }
+    sync();
+    preloadAround();
 
-  async function stepBackward() {
-    if (busy || state <= 0) return;
-    busy = true;
-    var from = state;
-    var to = from - 1;
-
-    if (from === LAST_SPREAD) {
-      await openBackCover();
-    } else if (from === 1) {
-      await closeFrontCover();
-    } else {
-      var destLeft = to === 0 ? null : 2 * to - 1;
-      var destRight = to === 0 ? 0 : 2 * to;
-      var curLeft = 2 * from - 1;
-      var curRight = 2 * from;
-
-      showSpread(destLeft, curRight);
-      assign(leafFront, destRight);
-      assign(leafBack, curLeft);
-      leaf.style.transform = "rotateY(-180deg)";
-      leaf.style.visibility = "visible";
-
-      await animate(leaf, "rotateY(-180deg)", "rotateY(0deg)", TURN);
-
-      if (to === 0) showSolo(0);
-      else showSpread(destLeft, destRight);
-      leaf.style.visibility = "hidden";
-      state = to;
-      chrome();
-      writeHash(pageFromState(to));
+    if (queued) {
+      const q = queued;
+      queued = 0;
+      step(q);
     }
-
-    busy = false;
   }
 
-  async function closeBook() {
-    var leftPage = 2 * (LAST_SPREAD - 1) - 1;
-    var lastPage = LAST - 1;
-    showSpread(leftPage, null);
-    assign(leafFront, lastPage);
-    assign(leafBack, LAST);
-    leaf.style.transform = "rotateY(0deg)";
-    leaf.style.visibility = "visible";
-
-    await animate(leaf, "rotateY(0deg)", "rotateY(-180deg)", TURN);
-
-    spread.style.display = "none";
-    await animate(
-      leaf,
-      "rotateY(-180deg)",
-      "translateX(50%) rotateY(-180deg)",
-      SLIDE,
-      EASE_SLIDE
-    );
-
-    showSolo(LAST);
-    leaf.style.visibility = "hidden";
-    state = LAST_SPREAD;
-    chrome();
-    writeHash(LAST);
+  function jumpTo(target, dir) {
+    if (busy) return;
+    busy = true;
+    el.book.classList.add("is-fading");
+    const reduce = REDUCED;
+    setTimeout(() => {
+      state = target;
+      if (layout === "spread") paintSpread(target);
+      else paintSolo(target, dir || 0);
+      sync();
+      requestAnimationFrame(() => {
+        el.book.classList.remove("is-fading");
+        setTimeout(() => { busy = false; preloadAround(); }, reduce ? 40 : 300);
+      });
+    }, reduce ? 40 : 200);
   }
 
-  async function openBackCover() {
-    var leftPage = 2 * (LAST_SPREAD - 1) - 1;
-    var lastPage = LAST - 1;
-
-    showSolo(LAST);
-    assign(leafFront, lastPage);
-    assign(leafBack, LAST);
-    leaf.style.transform = "translateX(50%) rotateY(-180deg)";
-    leaf.style.visibility = "visible";
-    solo.style.display = "none";
-
-    showSpread(leftPage, null);
-    pageLeft.parentElement.style.visibility = "hidden";
-
-    await animate(
-      leaf,
-      "translateX(50%) rotateY(-180deg)",
-      "rotateY(-180deg)",
-      SLIDE,
-      EASE_SLIDE
-    );
-
-    pageLeft.parentElement.style.visibility = "";
-    await animate(leaf, "rotateY(-180deg)", "rotateY(0deg)", TURN);
-
-    showSpread(leftPage, lastPage);
-    leaf.style.visibility = "hidden";
-    state = LAST_SPREAD - 1;
-    chrome();
-    writeHash(pageFromState(state));
-  }
-
-  async function goToState(target) {
-    if (!started || busy) return;
-    target = Math.max(0, Math.min(LAST_SPREAD, target));
+  function step(dir) {
+    if (dir === 0) return;
+    const target = clamp(state + dir, 0, maxState());
     if (target === state) return;
-
-    if (target === state + 1) { await stepForward(); return; }
-    if (target === state - 1) { await stepBackward(); return; }
-
-    busy = true;
-    book.classList.add("is-fading");
-    await wait(reduced ? 0 : 180);
+    if (layout === "spread" && Math.abs(target - state) === 1) {
+      turnTo(dir);
+      return;
+    }
+    if (busy) return;
     state = target;
-    applyState(state);
-    chrome();
-    writeHash(pageFromState(state));
-    book.classList.remove("is-fading");
-    await wait(reduced ? 0 : 220);
-    busy = false;
-  }
-
-  function next() {
-    if (!started || busy) return;
-    if (mode === "spread") stepForward();
-    else scrollToPage(page + 1, true);
-  }
-
-  function prev() {
-    if (!started || busy) return;
-    if (mode === "spread") stepBackward();
-    else scrollToPage(page - 1, true);
-  }
-
-  function home() {
-    if (!started || busy) return;
-    if (mode === "spread") goToState(0);
-    else scrollToPage(0, true);
-  }
-
-  /* ---------- мобильная лента ---------- */
-
-  var railBuilt = false;
-
-  function buildRail() {
-    if (railBuilt || !pages.length) return;
-    railBuilt = true;
-    pages.forEach(function (data, i) {
-      var slide = doc.createElement("figure");
-      slide.className = "rail__slide";
-      slide.dataset.page = String(i);
-
-      var frame = doc.createElement("div");
-      frame.className = "slide__frame";
-
-      var img = doc.createElement("img");
-      img.width = 1500;
-      img.height = 1500;
-      img.decoding = "async";
-      img.loading = i < 3 ? "eager" : "lazy";
-      assign(img, i);
-
-      frame.appendChild(img);
-
-      slide.appendChild(frame);
-      rail.appendChild(slide);
-    });
-  }
-
-  function scrollToPage(i, smooth) {
-    if (!started && !railBuilt) return;
-    i = Math.max(0, Math.min(LAST, i));
-    page = i;
-    rail.scrollTo({
-      left: i * rail.clientWidth,
-      behavior: smooth && !reduced ? "smooth" : "auto"
-    });
-    chrome();
-    writeHash(i);
-    warmAround(i);
-  }
-
-  function pageFromScroll() {
-    return Math.round(rail.scrollLeft / Math.max(1, rail.clientWidth));
-  }
-
-  function alignRail() {
-    rail.scrollLeft = page * rail.clientWidth;
-  }
-
-  function onRailScroll() {
-    if (mode !== "page") return;
-    var p = Math.max(0, Math.min(LAST, pageFromScroll()));
-    if (p === page) return;
-    page = p;
-    chrome();
-    writeHash(p);
-    warmAround(p);
-  }
-
-  function warmAround(p) {
-    if (mode !== "page") return;
-    [p - 1, p + 1, p + 2].forEach(function (i) {
-      if (i >= 0 && i <= LAST) preload(i);
-    });
-  }
-
-  /* ---------- интерфейс ---------- */
-
-  function pad(n) { return n < 10 ? "0" + n : String(n); }
-
-  function chapterIndex() {
-    return mode === "spread" ? state : stateFromPage(page);
-  }
-
-  function chrome() {
-    var ci = chapterIndex();
-    var chapter = chapters[ci] || {};
-    var atStart = mode === "spread" ? state === 0 : page === 0;
-    var atEnd = mode === "spread" ? state === LAST_SPREAD : page === LAST;
-
-    var chapterLabel = ci > 0 && ci < LAST_SPREAD ? (chapter.title || "") : "";
-    chapterEl.textContent = chapterLabel;
-    chapterEl.hidden = !chapterLabel;
-
-    var menuRows = menuList.querySelectorAll(".menu__row");
-    for (var m = 0; m < menuRows.length; m++) {
-      menuRows[m].classList.toggle("is-current", m === ci);
-    }
-
-    var onCover = mode === "spread" ? state === 0 : page === 0;
-    var onBack = mode === "spread" ? state === LAST_SPREAD : page === LAST;
-
-    if (onCover || onBack) {
-      folioText.hidden = true;
-      folioAction.hidden = false;
-      var label = onCover ? "Открыть книгу" : "Начать сначала";
-      if (folioAction.dataset.label !== label) {
-        folioAction.dataset.label = label;
-        folioAction.innerHTML = "<span>" + label + "</span>" + (onCover ? ICON_ARROW : ICON_RESTART);
-      }
+    if (layout === "spread") {
+      paintSpread(state);
+      sync();
+      preloadAround();
     } else {
-      folioAction.hidden = true;
-      folioText.hidden = false;
-      if (mode === "spread") {
-        folioText.textContent = "Стр. " + pad(2 * state - 1) + "–" + pad(2 * state);
-      } else {
-        folioText.textContent = "Стр. " + pad(page) + (chapter.title ? " · " + chapter.title : "");
+      paintSolo(state, dir);
+      sync();
+      preloadAround();
+    }
+  }
+
+  function goTo(target) {
+    target = clamp(target, 0, maxState());
+    if (target === state) return;
+    const dir = target > state ? 1 : -1;
+    if (layout === "spread") {
+      if (Math.abs(target - state) === 1) turnTo(dir);
+      else jumpTo(target, dir);
+      return;
+    }
+    if (busy) return;
+    state = target;
+    paintSolo(state, dir);
+    sync();
+    preloadAround();
+  }
+
+  /* ---------------- хром ---------------- */
+
+  const chapterOf = (st) => {
+    const idx = layout === "single" ? st : st === 0 ? 0 : st === LAST ? N - 1 : 2 * st - 1;
+    if (idx === 0) return 0;
+    if (idx === N - 1) return CHAPTERS.length - 1;
+    for (let i = 0; i < CHAPTERS.length; i++) {
+      const c = CHAPTERS[i];
+      if (c.from != null && idx >= c.from && idx <= c.to) return i;
+    }
+    return 0;
+  };
+
+  const chapterState = (ci) => {
+    const c = CHAPTERS[ci];
+    if (layout === "single") {
+      if (ci === 0) return 0;
+      if (ci === CHAPTERS.length - 1) return N - 1;
+      return c.from;
+    }
+    return clamp(ci, 0, LAST);
+  };
+
+  function folioLabel() {
+    if (state === 0) return "Обложка";
+    if (state === maxState()) return "Задняя обложка";
+    if (layout === "single") return CHAPTERS[chapterOf(state)].title + " · " + pad(state);
+    return pad(2 * state - 1) + " — " + pad(2 * state);
+  }
+
+  function sync() {
+    const ci = chapterOf(state);
+    const ch = CHAPTERS[ci];
+    el.chapter.textContent = ch ? ch.title : "";
+    el.chapter.title = ch ? ch.title : "";
+
+    el.folioText.textContent = folioLabel();
+
+    const edge = state === 0 || state === maxState();
+    el.folioAction.hidden = !edge;
+    if (edge) {
+      el.folioAction.innerHTML = (state === 0 ? "Открыть книгу" : "В начало") +
+        ' <svg viewBox="0 0 24 24" width="12" height="12" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M5 12h13M13 6.5l5.5 5.5-5.5 5.5"/></svg>';
+    }
+
+    el.prevBtn.disabled = state <= 0;
+    el.nextBtn.disabled = state >= maxState();
+    el.prevZone.disabled = el.prevBtn.disabled;
+    el.nextZone.disabled = el.nextBtn.disabled;
+
+    Array.from(el.ticks.children).forEach((t, i) => {
+      const on = i === ci;
+      t.classList.toggle("is-active", on);
+      if (on) t.setAttribute("aria-current", "true");
+      else t.removeAttribute("aria-current");
+    });
+
+    Array.from(el.menuList.children).forEach((row, i) => {
+      row.classList.toggle("is-current", i === ci);
+      row.setAttribute("aria-current", i === ci ? "true" : "false");
+    });
+
+    const hash = "#p" + (layout === "single" ? state + 1 : state === 0 ? 1 : state === LAST ? N : 2 * state);
+    if (location.hash !== hash) {
+      try { history.replaceState(null, "", hash); } catch (e) { /* file:// */ }
+    }
+  }
+
+  function preloadAround() {
+    const list = [];
+    if (layout === "spread") {
+      [state - 1, state + 1].forEach((s) => {
+        if (s < 0 || s > LAST) return;
+        if (s === 0) list.push(0);
+        else if (s === LAST) list.push(N - 1);
+        else list.push(2 * s - 1, 2 * s);
+      });
+    } else {
+      [state - 1, state + 1, state + 2].forEach((s) => {
+        if (s >= 0 && s < N) list.push(s);
+      });
+    }
+    list.forEach(load);
+  }
+
+  /* ---------------- режим ---------------- */
+
+  function indexOfState(st) {
+    if (layout === "single") return st;
+    if (st === 0) return 0;
+    if (st === LAST) return N - 1;
+    return 2 * st - 1;
+  }
+
+  function stateOfIndex(idx) {
+    if (layout === "single") return clamp(idx, 0, N - 1);
+    if (idx === 0) return 0;
+    if (idx >= N - 1) return LAST;
+    return clamp(Math.ceil(idx / 2), 1, LAST - 1);
+  }
+
+  function applyLayout(next, pin) {
+    if (next === layout || busy) return;
+    const idx = indexOfState(state);
+    layout = next;
+    root.dataset.layout = layout;
+    el.book.dataset.state = "";
+    state = stateOfIndex(idx);
+    if (pin) { pinned = true; saveLayout(layout); }
+
+    if (layout === "spread") paintSpread(state);
+    else paintSolo(state, 0);
+
+    syncModeBtn();
+    sync();
+    preloadAround();
+  }
+
+  function saveLayout(v) {
+    try { localStorage.setItem("groza:layout", v); } catch (e) { /* приватный режим */ }
+  }
+
+  function syncModeBtn() {
+    const toSingle = layout === "spread";
+    el.modeBtn.setAttribute("aria-label", toSingle ? "Показать по одной странице" : "Показать разворот из двух страниц");
+    el.modeBtn.title = toSingle ? "По одной странице" : "Разворот";
+  }
+
+  /* ---------------- зум ---------------- */
+
+  const z = { open: false, s: 1, x: 0, y: 0, idx: -1, pts: new Map(), drag: false, sx: 0, sy: 0, ox: 0, oy: 0, base: 1, pd: 0 };
+
+  function zApply() {
+    el.zoomImg.style.transform = "translate(" + z.x + "px," + z.y + "px) scale(" + z.s + ")";
+    el.zoomPct.textContent = Math.round(z.s * 100) + "%";
+  }
+
+  function zClamp() {
+    const W = el.zoomStage.clientWidth;
+    const H = el.zoomStage.clientHeight;
+    const iw = el.zoomImg.naturalWidth || 1;
+    const ih = el.zoomImg.naturalHeight || 1;
+    const fit = Math.min(W / iw, H / ih);
+    const mx = Math.max(0, (iw * fit * z.s - W) / 2);
+    const my = Math.max(0, (ih * fit * z.s - H) / 2);
+    z.x = clamp(z.x, -mx, mx);
+    z.y = clamp(z.y, -my, my);
+  }
+
+  function zZoomTo(s2, cx, cy) {
+    s2 = clamp(s2, 1, 5);
+    if (Math.abs(s2 - z.s) < 0.001) return;
+    const W = el.zoomStage.clientWidth;
+    const H = el.zoomStage.clientHeight;
+    const ratio = s2 / z.s;
+    const dx = cx - W / 2;
+    const dy = cy - H / 2;
+    z.x = dx - (dx - z.x) * ratio;
+    z.y = dy - (dy - z.y) * ratio;
+    z.s = s2;
+    zClamp();
+    zApply();
+  }
+
+  function openZoom(idx) {
+    if (idx == null || !PAGES[idx]) return;
+    z.idx = idx;
+    z.open = true;
+    z.s = layout === "single" ? 1.5 : 1;
+    z.x = 0; z.y = 0;
+    el.zoomImg.src = srcOf(idx);
+    el.zoomImg.alt = PAGES[idx].alt || "";
+    el.zoom.hidden = false;
+    el.app.classList.add("is-zoomed");
+    zApply();
+    el.zoomClose.focus({ preventScroll: true });
+  }
+
+  function closeZoom() {
+    if (!z.open) return;
+    z.open = false;
+    el.zoom.hidden = true;
+    el.app.classList.remove("is-zoomed");
+    el.zoomFab.focus({ preventScroll: true });
+  }
+
+  function zoomCurrent() {
+    if (layout === "single") return openZoom(state);
+    if (state === 0) return openZoom(0);
+    if (state === LAST) return openZoom(N - 1);
+    openZoom(2 * state);
+  }
+
+  el.zoomFab.addEventListener("click", (e) => { e.stopPropagation(); zoomCurrent(); });
+  el.zoomClose.addEventListener("click", closeZoom);
+  el.zoomImg.addEventListener("load", () => { zClamp(); zApply(); });
+  el.zoomOut.addEventListener("click", () => zZoomTo(z.s / 1.4, el.zoomStage.clientWidth / 2, el.zoomStage.clientHeight / 2));
+  el.zoomIn.addEventListener("click", () => zZoomTo(z.s * 1.4, el.zoomStage.clientWidth / 2, el.zoomStage.clientHeight / 2));
+  el.zoomPct.addEventListener("click", () => { z.s = 1; z.x = 0; z.y = 0; zApply(); });
+
+  el.zoomStage.addEventListener("dblclick", (e) => {
+    const r = el.zoomStage.getBoundingClientRect();
+    if (z.s > 1.05) { z.s = 1; z.x = 0; z.y = 0; zApply(); }
+    else zZoomTo(2.2, e.clientX - r.left, e.clientY - r.top);
+  });
+
+  el.zoomStage.addEventListener("wheel", (e) => {
+    e.preventDefault();
+    const r = el.zoomStage.getBoundingClientRect();
+    zZoomTo(z.s * Math.exp(-e.deltaY * 0.0016), e.clientX - r.left, e.clientY - r.top);
+  }, { passive: false });
+
+  el.zoomStage.addEventListener("pointerdown", (e) => {
+    el.zoomStage.setPointerCapture(e.pointerId);
+    z.pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (z.pts.size === 1) {
+      z.drag = true;
+      z.sx = e.clientX; z.sy = e.clientY;
+      z.ox = z.x; z.oy = z.y;
+      el.zoomStage.classList.add("is-dragging");
+    } else if (z.pts.size === 2) {
+      z.drag = false;
+      const p = Array.from(z.pts.values());
+      z.pd = Math.hypot(p[0].x - p[1].x, p[0].y - p[1].y);
+      z.base = z.s;
+    }
+  });
+
+  el.zoomStage.addEventListener("pointermove", (e) => {
+    if (!z.pts.has(e.pointerId)) return;
+    z.pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    const pts = Array.from(z.pts.values());
+    if (pts.length >= 2) {
+      const d = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+      if (z.pd > 0) {
+        const r = el.zoomStage.getBoundingClientRect();
+        const mx = (pts[0].x + pts[1].x) / 2 - r.left;
+        const my = (pts[0].y + pts[1].y) / 2 - r.top;
+        zZoomTo(z.base * (d / z.pd), mx, my);
       }
+      return;
     }
-
-    prevBtn.disabled = atStart;
-    nextBtn.disabled = atEnd;
-    prevZone.disabled = atStart;
-    nextZone.disabled = atEnd;
-
-    Array.prototype.forEach.call(ticksEl.children, function (tick, i) {
-      tick.classList.toggle("is-active", i === ci);
-    });
-
-    Array.prototype.forEach.call(menuList.children, function (row, i) {
-      var button = row.firstElementChild;
-      if (button) button.classList.toggle("is-current", i === ci);
-    });
-  }
-
-  function tickLabel(i) {
-    if (i === 0) return "Обложка";
-    if (i === LAST_SPREAD) return "Задняя обложка";
-    return (chapters[i] && chapters[i].title) || "Разворот " + i;
-  }
-
-  function chapterStart(i) {
-    if (i === 0) return 0;
-    if (i === LAST_SPREAD) return LAST;
-    return chapters[i] ? chapters[i].from : i * 2 - 1;
-  }
-
-  function buildTicks() {
-    ticksEl.innerHTML = "";
-    for (var i = 0; i <= LAST_SPREAD; i++) {
-      var tick = doc.createElement("button");
-      tick.type = "button";
-      tick.className = "tick";
-      tick.setAttribute("aria-label", tickLabel(i));
-      tick.title = tickLabel(i);
-      (function (index) {
-        tick.addEventListener("click", function () {
-          if (!started || busy) return;
-          if (mode === "spread") goToState(index);
-          else scrollToPage(chapterStart(index), true);
-        });
-      })(i);
-      ticksEl.appendChild(tick);
+    if (z.drag && z.s > 1.02) {
+      z.x = z.ox + (e.clientX - z.sx);
+      z.y = z.oy + (e.clientY - z.sy);
+      zClamp();
+      zApply();
     }
-  }
+  });
+
+  const endPointer = (e) => {
+    z.pts.delete(e.pointerId);
+    if (z.pts.size === 0) {
+      z.drag = false;
+      el.zoomStage.classList.remove("is-dragging");
+    } else if (z.pts.size === 1) {
+      const p = Array.from(z.pts.values())[0];
+      z.drag = true;
+      z.sx = p.x; z.sy = p.y; z.ox = z.x; z.oy = z.y;
+    }
+  };
+  el.zoomStage.addEventListener("pointerup", endPointer);
+  el.zoomStage.addEventListener("pointercancel", endPointer);
+
+  /* ---------------- меню ---------------- */
+
+  let menuOpen = false;
 
   function buildMenu() {
-    menuList.innerHTML = "";
-    chapters.forEach(function (chapter, i) {
-      var row = doc.createElement("li");
-      var button = doc.createElement("button");
-      button.type = "button";
-      button.className = "menu__row";
+    el.menuList.innerHTML = "";
+    CHAPTERS.forEach((c, i) => {
+      const li = document.createElement("li");
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "menu__row";
+      b.innerHTML =
+        '<span class="menu__num">' + pad(i + 1) + '</span>' +
+        '<span class="menu__title">' + c.title + '</span>' +
+        '<span class="menu__pages">' + (c.from != null ? pad(c.from) + " — " + pad(c.to) : (c.kind === "cover" ? "обложка" : "конец")) + '</span>';
+      b.addEventListener("click", () => { closeMenu(); goTo(chapterState(i)); });
+      li.appendChild(b);
+      el.menuList.appendChild(li);
 
-      var num = doc.createElement("span");
-      num.className = "menu__num";
-      num.textContent = pad(i + 1);
-
-      var title = doc.createElement("span");
-      title.className = "menu__title";
-      title.textContent = chapter.title;
-
-      var range = doc.createElement("span");
-      range.className = "menu__pages";
-      range.textContent = i === 0 || i === LAST_SPREAD
-        ? (i === 0 ? "Обложка" : "Задняя обложка")
-        : chapter.from + "–" + chapter.to;
-
-      button.appendChild(num);
-      button.appendChild(title);
-      button.appendChild(range);
-      button.addEventListener("click", function () {
-        closeMenu();
-        if (mode === "spread") {
-          goToState(i);
-        } else {
-          scrollToPage(i === 0 ? 0 : i === LAST_SPREAD ? LAST : chapter.from, true);
-        }
-      });
-
-      row.appendChild(button);
-      menuList.appendChild(row);
+      const t = document.createElement("button");
+      t.type = "button";
+      t.className = "tick";
+      t.setAttribute("aria-label", c.title);
+      t.title = c.title;
+      t.addEventListener("click", () => goTo(chapterState(i)));
+      el.ticks.appendChild(t);
     });
   }
 
-  /* ---------- меню ---------- */
-
-  var lastFocus = null;
-
   function openMenu() {
-    if (!menu.hidden) return;
-    lastFocus = doc.activeElement;
-    menu.hidden = false;
-    app.classList.add("is-menu");
-    menuBtn.setAttribute("aria-expanded", "true");
-    menuClose.focus({ preventScroll: true });
+    if (menuOpen) return;
+    menuOpen = true;
+    el.menu.hidden = false;
+    el.app.classList.add("is-menu");
+    el.menuBtn.setAttribute("aria-expanded", "true");
+    el.menuClose.focus({ preventScroll: true });
   }
 
   function closeMenu() {
-    if (menu.hidden) return;
-    menu.hidden = true;
-    app.classList.remove("is-menu");
-    menuBtn.setAttribute("aria-expanded", "false");
-    if (lastFocus && lastFocus.focus) lastFocus.focus({ preventScroll: true });
-    else menuBtn.focus({ preventScroll: true });
+    if (!menuOpen) return;
+    menuOpen = false;
+    el.menu.hidden = true;
+    el.app.classList.remove("is-menu");
+    el.menuBtn.setAttribute("aria-expanded", "false");
+    el.menuBtn.focus({ preventScroll: true });
   }
 
-  function trapMenuFocus(event) {
-    if (event.key !== "Tab" || menu.hidden) return;
-    var focusable = menu.querySelectorAll("button:not([disabled])");
-    if (!focusable.length) return;
-    var first = focusable[0];
-    var last = focusable[focusable.length - 1];
-    if (event.shiftKey && doc.activeElement === first) {
-      event.preventDefault();
-      last.focus();
-    } else if (!event.shiftKey && doc.activeElement === last) {
-      event.preventDefault();
-      first.focus();
-    }
-  }
+  el.menuBtn.addEventListener("click", () => (menuOpen ? closeMenu() : openMenu()));
+  el.menuClose.addEventListener("click", closeMenu);
+  el.menu.addEventListener("click", (e) => { if (e.target === el.menu) closeMenu(); });
 
-  /* ---------- hash ---------- */
+  /* ---------------- навигация мышью / пальцем ---------------- */
 
-  function parseHash() {
-    var match = /^#p(\d+)$/.exec(window.location.hash || "");
-    if (!match) return 0;
-    var value = parseInt(match[1], 10);
-    return isNaN(value) ? 0 : Math.max(0, Math.min(LAST, value));
-  }
+  el.prevBtn.addEventListener("click", () => step(-1));
+  el.nextBtn.addEventListener("click", () => step(1));
+  el.prevZone.addEventListener("click", () => step(-1));
+  el.nextZone.addEventListener("click", () => step(1));
+  el.folioAction.addEventListener("click", () => (state === 0 ? step(1) : goTo(0)));
+  el.brand.addEventListener("click", (e) => { e.preventDefault(); goTo(0); });
 
-  function writeHash(p) {
-    var hash = "#p" + p;
-    if (window.location.hash === hash) return;
-    try {
-      window.history.replaceState(null, "", hash);
-    } catch (e) {
-      /* file:// и старые браузеры — не критично */
-    }
-  }
-
-  function applyPage(p, smooth) {
-    p = Math.max(0, Math.min(LAST, p));
-    if (mode === "spread") {
-      state = stateFromPage(p);
-      applyState(state);
-      chrome();
-    } else {
-      scrollToPage(p, !!smooth);
-    }
-  }
-
-  /* ---------- режим ---------- */
-
-  var modeQuery = window.matchMedia("(min-width: 1024px) and (min-height: 560px) and (pointer: fine)");
-
-  function setMode(nextMode) {
-    if (nextMode === mode) return;
-    var p = mode === "spread" ? pageFromState(state) : page;
-    mode = nextMode;
-    doc.documentElement.setAttribute("data-mode", mode);
-    busy = false;
-    book.classList.remove("is-fading");
-    leaf.style.visibility = "hidden";
-
-    if (mode === "spread") {
-      state = stateFromPage(p);
-      applyState(state);
-    } else {
-      page = p;
-      window.requestAnimationFrame(function () {
-        alignRail();
-      });
-    }
-
-    buildTicks();
-    chrome();
-  }
-
-  function onModeQuery(event) {
-    setMode(event.matches ? "spread" : "page");
-  }
-
-  /* ---------- загрузка ---------- */
-
-  var loaderDone = false;
-
-  function finishLoader() {
-    if (loaderDone) return;
-    loaderDone = true;
-    var elapsed = performance.now() - bootAt;
-    var delay = reduced ? 0 : Math.max(0, 520 - elapsed);
-
-    setTimeout(function () {
-      loaderBar.style.width = "100%";
-      loader.classList.add("is-done");
-      loader.setAttribute("aria-hidden", "true");
-      started = true;
-
-      if (mode === "page") alignRail();
-
-      var start = parseHash();
-      applyPage(start, false);
-
-      pumpPreload();
-    }, delay);
-  }
-
-  function startLoader() {
-    app.dataset.screen = "ready";
-    var critical = [0, 1, 2].filter(function (i) { return !!pages[i]; });
-    var deep = parseHash();
-    if (typeof deep === "number") {
-      var first = [deep];
-      if (mode === "spread" && deep > 0 && deep < LAST) {
-        first.push(deep % 2 === 1 ? deep + 1 : deep - 1);
-      }
-      first.forEach(function (i) {
-        if (i >= 0 && i <= LAST && critical.indexOf(i) < 0) critical.push(i);
-      });
-    }
-    if (!critical.length) {
-      finishLoader();
+  el.stage.addEventListener("click", (e) => {
+    if (suppressClick) { suppressClick = false; return; }
+    if (menuOpen || z.open) return;
+    const page = e.target.closest(".page");
+    if (page && !page.classList.contains("is-empty")) {
+      if (busy) return;
+      const idx = page === el.leftFig ? (state === 0 ? null : 2 * state - 1) : (state === LAST ? null : 2 * state);
+      openZoom(idx);
       return;
     }
-    var done = 0;
-    critical.forEach(function (i) {
-      preload(i).then(function () {
-        done++;
-        loaderBar.style.width = Math.round((done / critical.length) * 100) + "%";
-        if (done >= critical.length) finishLoader();
-      });
-    });
-    setTimeout(finishLoader, 4000);
-  }
-
-  function pumpPreload() {
-    if (mode !== "spread") return;
-    var i = 3;
-    var step = function () {
-      if (i > LAST) return;
-      var batch = [];
-      for (var k = 0; k < 2 && i <= LAST; k++) batch.push(preload(i++));
-      Promise.all(batch).then(function () {
-        setTimeout(step, 320);
-      });
-    };
-    setTimeout(step, 500);
-  }
-
-  /* ---------- события ---------- */
-
-  menuBtn.addEventListener("click", openMenu);
-  menuClose.addEventListener("click", closeMenu);
-  menu.addEventListener("keydown", trapMenuFocus);
-  menu.addEventListener("click", function (event) {
-    if (event.target === menu) closeMenu();
-  });
-
-  prevBtn.addEventListener("click", prev);
-  nextBtn.addEventListener("click", next);
-  prevZone.addEventListener("click", prev);
-  nextZone.addEventListener("click", next);
-  brand.addEventListener("click", function (event) {
-    event.preventDefault();
-    home();
-  });
-
-  folioAction.addEventListener("click", function () {
-    if (!started || busy) return;
-    if (mode === "spread") {
-      if (state === 0) stepForward();
-      else if (state === LAST_SPREAD) goToState(0);
-    } else {
-      if (page === 0) scrollToPage(1, true);
-      else if (page === LAST) scrollToPage(0, true);
-    }
-  });
-
-  solo.addEventListener("click", function (event) {
-    if (busy || !started) return;
-    if (event.target.closest("button")) return;
-    if (state === 0) stepForward();
-  });
-
-  doc.addEventListener("keydown", function (event) {
-    if (!menu.hidden) {
-      if (event.key === "Escape") {
-        event.preventDefault();
-        closeMenu();
-      }
+    if (e.target.closest(".solo")) {
+      if (!busy) openZoom(state);
       return;
     }
-    if (event.defaultPrevented) return;
-
-    var onControl = event.target && event.target.closest
-      ? event.target.closest("button, a, input, textarea, select")
-      : null;
-
-    switch (event.key) {
-      case "ArrowRight":
-      case "PageDown":
-        event.preventDefault();
-        next();
-        break;
-      case "ArrowLeft":
-      case "PageUp":
-        event.preventDefault();
-        prev();
-        break;
-      case " ":
-        if (onControl) return;
-        event.preventDefault();
-        next();
-        break;
-      case "Home":
-        event.preventDefault();
-        home();
-        break;
-      case "End":
-        event.preventDefault();
-        if (mode === "spread") goToState(LAST_SPREAD);
-        else scrollToPage(LAST, true);
-        break;
-    }
+    if (e.target.closest(".zoomfab") || e.target.closest("button") || e.target.closest("a")) return;
+    const r = el.book.getBoundingClientRect();
+    if (e.clientX < r.left) step(-1);
+    else if (e.clientX > r.right) step(1);
   });
 
-  var wheelLock = 0;
-
-  stage.addEventListener("wheel", function (event) {
-    if (mode !== "spread" || !started || busy) return;
-    var delta = Math.abs(event.deltaX) > Math.abs(event.deltaY) ? event.deltaX : event.deltaY;
-    if (Math.abs(delta) < 22) return;
-    var now = Date.now();
+  let wheelAcc = 0;
+  let wheelLock = 0;
+  el.stage.addEventListener("wheel", (e) => {
+    if (z.open || menuOpen) return;
+    const d = Math.abs(e.deltaY) >= Math.abs(e.deltaX) ? e.deltaY : e.deltaX;
+    const now = performance.now();
     if (now < wheelLock) return;
-    wheelLock = now + 900;
-    if (delta > 0) next();
-    else prev();
+    wheelAcc += d;
+    if (Math.abs(wheelAcc) < 64) return;
+    const dir = wheelAcc > 0 ? 1 : -1;
+    wheelAcc = 0;
+    wheelLock = now + 560;
+    step(dir);
   }, { passive: true });
 
-  var touchStart = null;
-
-  stage.addEventListener("pointerdown", function (event) {
-    if (mode !== "spread" || event.pointerType === "mouse" || busy) return;
-    if (event.target.closest("button, a")) return;
-    touchStart = { x: event.clientX, y: event.clientY };
+  let downX = 0, downY = 0, tracking = false;
+  el.stage.addEventListener("pointerdown", (e) => {
+    if (z.open || menuOpen) return;
+    tracking = true;
+    downX = e.clientX;
+    downY = e.clientY;
+  });
+  window.addEventListener("pointerup", (e) => {
+    if (!tracking) return;
+    tracking = false;
+    if (z.open || menuOpen) return;
+    const dx = e.clientX - downX;
+    const dy = e.clientY - downY;
+    if (Math.abs(dx) < 44 || Math.abs(dx) < Math.abs(dy) * 1.1) return;
+    suppressClick = true;
+    step(dx < 0 ? 1 : -1);
+    setTimeout(() => { suppressClick = false; }, 320);
   });
 
-  stage.addEventListener("pointerup", function (event) {
-    if (!touchStart) return;
-    var dx = event.clientX - touchStart.x;
-    var dy = event.clientY - touchStart.y;
-    touchStart = null;
-    if (Math.abs(dx) < 46 || Math.abs(dx) < Math.abs(dy)) return;
-    if (dx < 0) next();
-    else prev();
+  document.addEventListener("keydown", (e) => {
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    const k = e.key;
+
+    if (z.open) {
+      if (k === "Escape") { closeZoom(); return; }
+      if (k === "+" || k === "=") { e.preventDefault(); zZoomTo(z.s * 1.35, el.zoomStage.clientWidth / 2, el.zoomStage.clientHeight / 2); return; }
+      if (k === "-" || k === "_") { e.preventDefault(); zZoomTo(z.s / 1.35, el.zoomStage.clientWidth / 2, el.zoomStage.clientHeight / 2); return; }
+      if (k === "0") { e.preventDefault(); z.s = 1; z.x = 0; z.y = 0; zApply(); return; }
+      if (k === "ArrowLeft" || k === "ArrowRight" || k === "ArrowUp" || k === "ArrowDown") {
+        if (z.s <= 1.02) return;
+        e.preventDefault();
+        const dx = k === "ArrowLeft" ? 46 : k === "ArrowRight" ? -46 : 0;
+        const dy = k === "ArrowUp" ? 46 : k === "ArrowDown" ? -46 : 0;
+        z.x += dx; z.y += dy; zClamp(); zApply();
+        return;
+      }
+      return;
+    }
+
+    if (k === "Escape") {
+      if (menuOpen) { closeMenu(); return; }
+      return;
+    }
+
+    if (k === "ArrowRight" || k === "PageDown" || k === " ") { e.preventDefault(); step(1); return; }
+    if (k === "ArrowLeft" || k === "PageUp") { e.preventDefault(); step(-1); return; }
+    if (k === "Home") { e.preventDefault(); goTo(0); return; }
+    if (k === "End") { e.preventDefault(); goTo(maxState()); return; }
+    if (k === "z" || k === "Z" || k === "я" || k === "Я") { e.preventDefault(); zoomCurrent(); return; }
+    if (k === "m" || k === "M" || k === "ь" || k === "Ь") { e.preventDefault(); menuOpen ? closeMenu() : openMenu(); return; }
   });
 
-  stage.addEventListener("pointercancel", function () {
-    touchStart = null;
+  /* ---------------- смена режима и ресайз ---------------- */
+
+  el.modeBtn.addEventListener("click", () => {
+    applyLayout(layout === "spread" ? "single" : "spread", true);
   });
 
-  rail.addEventListener("scroll", onRailScroll, { passive: true });
+  const wide = window.matchMedia("(min-width: 900px) and (min-height: 520px) and (orientation: landscape)");
+  const onWide = (e) => {
+    if (pinned) return;
+    if (busy) return;
+    applyLayout(e.matches ? "spread" : "single", false);
+  };
+  if (wide.addEventListener) wide.addEventListener("change", onWide);
+  else if (wide.addListener) wide.addListener(onWide);
 
-  var resizeTimer = 0;
-  window.addEventListener("resize", function () {
-    if (resizeTimer) clearTimeout(resizeTimer);
-    resizeTimer = setTimeout(function () {
-      if (mode === "page") alignRail();
-    }, 160);
+  window.addEventListener("hashchange", () => {
+    if (busy) return;
+    const st = stateForHash(location.hash);
+    if (st !== state) goTo(st);
   });
 
-  if (modeQuery.addEventListener) modeQuery.addEventListener("change", onModeQuery);
-  else if (modeQuery.addListener) modeQuery.addListener(onModeQuery);
+  function stateForHash(h) {
+    const m = /^#p(\d{1,2})$/.exec(h || "");
+    if (!m) return 0;
+    const idx = clamp(parseInt(m[1], 10) - 1, 0, N - 1);
+    if (layout === "single") return idx;
+    if (idx === 0) return 0;
+    if (idx >= N - 1) return LAST;
+    return clamp(Math.ceil(idx / 2), 1, LAST - 1);
+  }
 
-  window.addEventListener("hashchange", function () {
-    applyPage(parseHash(), false);
-  });
+  /* ---------------- старт ---------------- */
 
-  /* ---------- старт ---------- */
+  function boot() {
+    buildMenu();
+    syncModeBtn();
 
-  buildRail();
-  buildMenu();
-  buildTicks();
+    const q = /[?&]p=(\d{1,2})/.exec(location.search);
+    state = stateForHash(location.hash || (q ? "#p" + q[1] : ""));
+    if (layout === "spread") paintSpread(state);
+    else paintSolo(state, 0);
+    sync();
 
-  state = stateFromPage(parseHash());
-  page = parseHash();
+    const fonts = document.fonts && document.fonts.ready ? document.fonts.ready : Promise.resolve();
+    const first = layout === "spread" ? [0, 1, 2] : [state, state + 1].filter((i) => i >= 0 && i < N);
+    let done = 0;
+    first.forEach((i) => load(i).then(() => {
+      done++;
+      el.loaderBar.style.width = Math.round((done / first.length) * 100) + "%";
+    }));
 
-  if (mode === "spread") applyState(state);
-  chrome();
-  startLoader();
+    Promise.all([fonts, Promise.all(first.map(load))]).then(() => {
+      el.loaderBar.style.width = "100%";
+      setTimeout(() => {
+        root.dataset.screen = "ready";
+        el.app.dataset.screen = "ready";
+        el.loader.classList.add("is-done");
+        setTimeout(() => { el.loader.style.display = "none"; }, 900);
+        preloadAround();
+        setTimeout(() => { for (let i = 0; i < N; i++) load(i); }, 1400);
+      }, REDUCED ? 60 : 240);
+    });
+  }
+
+  boot();
 })();
