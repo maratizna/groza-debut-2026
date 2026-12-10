@@ -39,7 +39,6 @@
   var nextBtn = $("#nextBtn");
   var ticksEl = $("#ticks");
   var folioEl = $("#folio");
-  var hint = $("#hint");
   var menu = $("#menu");
   var menuList = $("#menuList");
   var menuClose = $("#menuClose");
@@ -396,21 +395,18 @@
 
   function next() {
     if (!started || busy) return;
-    hideHint();
     if (mode === "spread") stepForward();
     else scrollToPage(page + 1, true);
   }
 
   function prev() {
     if (!started || busy) return;
-    hideHint();
     if (mode === "spread") stepBackward();
     else scrollToPage(page - 1, true);
   }
 
   function home() {
     if (!started || busy) return;
-    hideHint();
     if (mode === "spread") goToState(0);
     else scrollToPage(0, true);
   }
@@ -531,9 +527,8 @@
     prevZone.disabled = atStart;
     nextZone.disabled = atEnd;
 
-    var active = mode === "spread" ? state : page;
     Array.prototype.forEach.call(ticksEl.children, function (tick, i) {
-      tick.classList.toggle("is-active", i === active);
+      tick.classList.toggle("is-active", i === ci);
     });
 
     Array.prototype.forEach.call(menuList.children, function (row, i) {
@@ -543,20 +538,20 @@
   }
 
   function tickLabel(i) {
-    if (mode === "page") {
-      if (i === 0) return "Обложка";
-      if (i === LAST) return "Задняя обложка";
-      return (pages[i] && pages[i].label) || "Страница " + i;
-    }
     if (i === 0) return "Обложка";
     if (i === LAST_SPREAD) return "Задняя обложка";
     return (chapters[i] && chapters[i].title) || "Разворот " + i;
   }
 
+  function chapterStart(i) {
+    if (i === 0) return 0;
+    if (i === LAST_SPREAD) return LAST;
+    return chapters[i] ? chapters[i].from : i * 2 - 1;
+  }
+
   function buildTicks() {
-    var count = mode === "spread" ? LAST_SPREAD + 1 : pages.length;
     ticksEl.innerHTML = "";
-    for (var i = 0; i < count; i++) {
+    for (var i = 0; i <= LAST_SPREAD; i++) {
       var tick = doc.createElement("button");
       tick.type = "button";
       tick.className = "tick";
@@ -565,9 +560,8 @@
       (function (index) {
         tick.addEventListener("click", function () {
           if (!started || busy) return;
-          hideHint();
           if (mode === "spread") goToState(index);
-          else scrollToPage(index, true);
+          else scrollToPage(chapterStart(index), true);
         });
       })(i);
       ticksEl.appendChild(tick);
@@ -601,7 +595,6 @@
       button.appendChild(range);
       button.addEventListener("click", function () {
         closeMenu();
-        hideHint();
         if (mode === "spread") {
           goToState(i);
         } else {
@@ -681,24 +674,6 @@
     }
   }
 
-  /* ---------- подсказка ---------- */
-
-  var hintTimer = 0;
-
-  function hideHint() {
-    hint.classList.add("is-hidden");
-    if (hintTimer) clearTimeout(hintTimer);
-  }
-
-  function scheduleHint() {
-    if (mode !== "spread" || page !== 0 || state !== 0) {
-      hideHint();
-      return;
-    }
-    hint.classList.remove("is-hidden");
-    hintTimer = setTimeout(hideHint, 9000);
-  }
-
   /* ---------- режим ---------- */
 
   var modeQuery = window.matchMedia("(min-width: 1024px) and (min-height: 560px) and (pointer: fine)");
@@ -724,8 +699,6 @@
 
     buildTicks();
     chrome();
-    if (mode === "page") hideHint();
-    else scheduleHint();
   }
 
   function onModeQuery(event) {
@@ -752,7 +725,6 @@
 
       var start = parseHash();
       applyPage(start, false);
-      scheduleHint();
 
       pumpPreload();
     }, delay);
@@ -761,6 +733,16 @@
   function startLoader() {
     app.dataset.screen = "ready";
     var critical = [0, 1, 2].filter(function (i) { return !!pages[i]; });
+    var deep = parseHash();
+    if (typeof deep === "number") {
+      var first = [deep];
+      if (mode === "spread" && deep > 0 && deep < LAST) {
+        first.push(deep % 2 === 1 ? deep + 1 : deep - 1);
+      }
+      first.forEach(function (i) {
+        if (i >= 0 && i <= LAST && critical.indexOf(i) < 0) critical.push(i);
+      });
+    }
     if (!critical.length) {
       finishLoader();
       return;
@@ -810,7 +792,6 @@
 
   folioAction.addEventListener("click", function () {
     if (!started || busy) return;
-    hideHint();
     if (mode === "spread") {
       if (state === 0) stepForward();
       else if (state === LAST_SPREAD) goToState(0);
