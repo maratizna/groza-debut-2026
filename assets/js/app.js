@@ -210,13 +210,6 @@
     bleedFront ^= 1;
   }
 
-  function shiftOf(st) {
-    if (layout !== "spread") return 0;
-    if (st === 0) return -25;
-    if (st === LAST) return 25;
-    return 0;
-  }
-
   /* ---------------- переворот листа ---------------- */
 
   async function turnTo(dir) {
@@ -252,34 +245,16 @@
     el.leaf.style.transform = "rotateY(" + from + "deg)";
     void el.leaf.offsetWidth;
 
-    /* тень под книгой начинаем переводить одновременно со сдвигом книги */
-    if (cur === 0) el.book.classList.remove("is-edge");
-    if (next === LAST) {
-      if (REDUCED) el.book.classList.add("is-edge");
-      else setTimeout(() => el.book.classList.add("is-edge"), 320);
-    }
-
-    const dur = REDUCED ? 1 : 780;
+    /* на обложках сначала лист открывается или закрывается, и только потом
+       книга центрируется: два движения подряд читаются спокойнее, чем
+       одновременный переворот и сдвиг. Центровку делает CSS-переход --shift,
+       он стартует после смены data-state в конце переворота */
+    const edgeMove = cur === 0 || next === LAST;
+    const dur = REDUCED ? 1 : (edgeMove ? 680 : 780);
     const leafA = el.leaf.animate(
       [{ transform: "rotateY(" + from + "deg)" }, { transform: "rotateY(" + to + "deg)" }],
       { duration: dur, easing: "cubic-bezier(.46,.02,.22,1)" }
     );
-
-    const a = shiftOf(cur);
-    const b = shiftOf(next);
-    let slideA = null;
-    if (a !== b) {
-      const opening = cur === 0;
-      slideA = el.spread.animate(
-        [{ transform: "translateX(" + a + "%)" }, { transform: "translateX(" + b + "%)" }],
-        {
-          duration: REDUCED ? 1 : (opening ? 320 : 420),
-          delay: REDUCED ? 0 : (opening ? 0 : 330),
-          easing: "cubic-bezier(.4,.05,.2,1)",
-          fill: "both"
-        }
-      );
-    }
 
     /* тень от поднимающегося листа: сначала на правой странице, потом на левой */
     const shadeIn = [[0, 0], [0.18, 0.62], [0.46, 0.34], [0.64, 0], [1, 0]];
@@ -300,20 +275,24 @@
     } catch (e) { /* отменено — просто дорисуем состояние */ }
 
     leafA.cancel();
-    if (slideA) slideA.cancel();
     shadeAnims.forEach((a) => { try { a.cancel(); } catch (e) {} });
 
     state = next;
+    /* смена data-state запускает CSS-переход центровки (--shift) */
     if (layout === "spread") paintSpread(next);
-    busy = false;
     sync();
     preloadAround();
 
-    if (queued) {
-      const q = queued;
-      queued = 0;
-      step(q);
-    }
+    const settle = REDUCED || layout !== "spread" || !edgeMove ? 0 : 580;
+    const done = () => {
+      busy = false;
+      if (queued) {
+        const q = queued;
+        queued = 0;
+        step(q);
+      }
+    };
+    if (settle) setTimeout(done, settle); else done();
   }
 
   function jumpTo(target, dir) {
@@ -327,10 +306,13 @@
     setTimeout(async () => {
       await Promise.race([ready, new Promise((r) => setTimeout(r, 520))]);
       state = target;
+      /* после прыжка книга появляется уже на месте: без переезда */
+      el.book.classList.add("is-snap");
       if (layout === "spread") paintSpread(target);
       else paintSolo(target, dir || 0);
       sync();
       requestAnimationFrame(() => {
+        requestAnimationFrame(() => el.book.classList.remove("is-snap"));
         el.book.classList.remove("is-fading");
         setTimeout(() => { busy = false; preloadAround(); }, reduce ? 40 : 300);
       });

@@ -469,8 +469,12 @@ html[data-layout="single"] .iconbtn__single { display: none; }
   display: flex;
   transform-style: preserve-3d;
   transform: translateX(var(--shift, 0%));
-  transition: transform .62s var(--ease-soft);
+  /* центровка на обложках: стартует после переворота листа */
+  transition: transform .56s var(--ease-soft);
 }
+
+/* после прыжка по тикам книга встаёт на место без переезда */
+.book.is-snap .spread { transition: none; }
 
 /* корешок: тонкая полоса «стопки» по внешним краям */
 .spread::before,
