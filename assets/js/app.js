@@ -33,6 +33,7 @@
     zoom: $("zoom"), zoomStage: $("zoomStage"), zoomImg: $("zoomImg"),
     zoomOut: $("zoomOut"), zoomIn: $("zoomIn"), zoomPct: $("zoomPct"), zoomClose: $("zoomClose"),
     zoomFab: $("zoomFab"), stage: $("stage"), finale: $("finale"),
+    hint: $("modeHint"), hintText: $("modeHintText"),
     turnR: document.querySelector(".turnshade--right"),
     turnL: document.querySelector(".turnshade--left"),
     leafEdges: Array.from(document.querySelectorAll(".leaf__edge")),
@@ -489,6 +490,7 @@
 
   function applyLayout(next, pin) {
     if (next === layout || busy) return;
+    hideHint();
     const idx = indexOfState(state);
     layout = next;
     root.dataset.layout = layout;
@@ -512,6 +514,31 @@
     const toSingle = layout === "spread";
     el.modeBtn.setAttribute("aria-label", toSingle ? "Показать по одной странице" : "Показать разворот из двух страниц");
     el.modeBtn.title = toSingle ? "По одной странице" : "Разворот";
+  }
+
+  /* ---------------- мягкая подсказка про режим ---------------- */
+
+  let hintTimer = 0, hintShown = false;
+
+  function hideHint() {
+    if (!el.hint) return;
+    clearTimeout(hintTimer);
+    el.hint.classList.remove("is-on");
+    hintTimer = setTimeout(() => { el.hint.hidden = true; }, 620);
+  }
+
+  function showHint() {
+    if (!el.hint || hintShown) return;
+    hintShown = true;
+    el.hintText.textContent = layout === "spread"
+      ? "Можно листать по одной странице"
+      : "Можно листать разворотами";
+    const r = el.modeBtn.getBoundingClientRect();
+    el.hint.style.top = Math.round(r.bottom + 12) + "px";
+    el.hint.style.right = Math.max(12, Math.round(window.innerWidth - r.right - 2)) + "px";
+    el.hint.hidden = false;
+    requestAnimationFrame(() => el.hint.classList.add("is-on"));
+    hintTimer = setTimeout(hideHint, 8200);
   }
 
   /* ---------------- зум ---------------- */
@@ -552,6 +579,7 @@
 
   function openZoom(idx) {
     if (idx == null || !PAGES[idx]) return;
+    hideHint();
     z.idx = idx;
     z.open = true;
     z.s = layout === "single" ? 1.5 : 1;
@@ -688,6 +716,7 @@
 
   function openMenu() {
     if (menuOpen) return;
+    hideHint();
     menuOpen = true;
     el.menu.hidden = false;
     el.app.classList.add("is-menu");
@@ -810,6 +839,11 @@
     applyLayout(layout === "spread" ? "single" : "spread", true);
   });
 
+  el.hint.addEventListener("click", () => {
+    hideHint();
+    applyLayout(layout === "spread" ? "single" : "spread", true);
+  });
+
   const wide = window.matchMedia("(min-width: 900px) and (min-height: 520px) and (orientation: landscape)");
   const onWide = (e) => {
     if (pinned) return;
@@ -867,6 +901,8 @@
         el.loader.classList.add("is-done");
         setTimeout(() => { el.loader.style.display = "none"; }, 900);
         preloadAround();
+        /* через 10 секунд — мягкая подсказка, что режим можно сменить */
+        setTimeout(showHint, 10000);
         setTimeout(() => {
           for (let i = 0; i < N; i++) load(i);
           /* постер футажа в конце книги: без этого карточка «прыгает» */

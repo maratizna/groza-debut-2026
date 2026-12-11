@@ -265,6 +265,52 @@ html[data-layout="single"] .iconbtn__single { display: none; }
 
 .textbtn:hover::after { transform: scaleX(1); opacity: .75; }
 
+/* мягкая подсказка про режим: всплывает под кнопкой через 10 секунд */
+.hint {
+  position: fixed;
+  z-index: 46;
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  max-width: calc(100vw - 24px);
+  padding: 10px 15px 10px 13px;
+  border: 1px solid rgba(243, 199, 194, .2);
+  border-radius: 999px;
+  background: rgba(13, 17, 39, .78);
+  -webkit-backdrop-filter: blur(16px) saturate(120%);
+  backdrop-filter: blur(16px) saturate(120%);
+  color: rgba(243, 238, 246, .92);
+  font-family: var(--serif);
+  font-size: 12.5px;
+  letter-spacing: .05em;
+  line-height: 1.2;
+  cursor: pointer;
+  box-shadow: 0 16px 36px rgba(2, 4, 12, .45);
+  opacity: 0;
+  transform: translateY(-7px);
+  transition: opacity .55s var(--ease), transform .6s var(--ease-soft), border-color .3s;
+  pointer-events: none;
+}
+
+.hint[hidden] { display: none; }
+
+.hint.is-on { opacity: 1; transform: none; pointer-events: auto; }
+
+.hint:hover { border-color: rgba(243, 199, 194, .42); }
+
+.hint__dot {
+  flex: none;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--pink);
+  box-shadow: 0 0 0 3px rgba(243, 199, 194, .14);
+}
+
+@media (max-width: 899px) {
+  .hint { font-size: 11.5px; padding: 9px 13px 9px 11px; }
+}
+
 .dock {
   position: fixed;
   left: 0;
@@ -1043,6 +1089,16 @@ html[data-layout="single"] .turnshade { display: none; }
   .zoomfab { width: 30px; height: 30px; }
 }
 
+/* портретные окна пошире: оставляем место под карточку футажа внизу */
+@media (min-width: 700px) and (max-aspect-ratio: 5 / 4) {
+  html[data-layout="single"] {
+    --page-size: min(calc(100vw - clamp(40px, 6vw, 72px)),
+                     calc(100dvh - clamp(168px, 21vh, 236px)),
+                     calc(100dvh - 380px),
+                     720px);
+  }
+}
+
 @media (max-width: 374px) {
   .brand__mark { font-size: 16px; letter-spacing: .16em; }
   .topbar__right { gap: 10px; }
@@ -1081,13 +1137,15 @@ html[data-layout="spread"] .finale {
   flex-direction: column;
 }
 
+/* в одиночном режиме карточка тоже встаёт рядом со страницей — иначе она
+   ложится поверх задней обложки */
 html[data-layout="single"] .finale {
-  left: 50%;
-  bottom: clamp(104px, 14vh, 140px);
-  translate: -50% 0;
-  width: min(348px, calc(100vw - 36px));
-  flex-direction: row;
-  align-items: center;
+  left: calc(50% + var(--page-size) / 2 + clamp(16px, 2.2vw, 34px));
+  top: 50%;
+  translate: 0 -50%;
+  width: clamp(188px, 18vw, 272px);
+  max-width: calc(50% - var(--page-size) / 2 - 24px);
+  flex-direction: column;
 }
 
 .finale__poster {
@@ -1161,7 +1219,8 @@ html[data-layout="single"] .finale {
   color: rgba(236, 229, 238, .42);
 }
 
-@media (max-width: 899px) {
+/* узкие и «книжные» (портретные) окна: карточка уходит под страницу */
+@media (max-width: 899px), (max-aspect-ratio: 5 / 4) {
   html[data-layout="spread"] .finale,
   html[data-layout="single"] .finale {
     left: 50%;
