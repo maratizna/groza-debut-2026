@@ -35,6 +35,7 @@
     zoomFab: $("zoomFab"), stage: $("stage"), finale: $("finale"),
     turnR: document.querySelector(".turnshade--right"),
     turnL: document.querySelector(".turnshade--left"),
+    leafEdges: Array.from(document.querySelectorAll(".leaf__edge")),
     prevZone: $("prevZone"), nextZone: $("nextZone"), brand: $("brand")
   };
 
@@ -256,6 +257,25 @@
       { duration: dur, easing: "cubic-bezier(.46,.02,.22,1)" }
     );
 
+    /* у самой кромки лист виден с ребра: страница сжимается в несколько
+       пикселей и начинает рябить муаром. Притеняем лист по косинусу угла
+       (той же кривой, что и сам поворот), — широкая страница не темнеет
+       раньше времени, а к 90° остаётся ровная тёмная кромка */
+    const edgeShade = [];
+    if (!REDUCED && el.leafEdges.length) {
+      const frames = [];
+      for (let i = 0; i <= 40; i++) {
+        const p = i / 40;
+        const c = Math.abs(Math.cos(p * Math.PI));
+        frames.push({ offset: p, opacity: Math.max(0, Math.min(1, (0.26 - c) / 0.17)) });
+      }
+      el.leafEdges.forEach((node) => {
+        edgeShade.push(node.animate(frames, {
+          duration: dur, easing: "cubic-bezier(.46,.02,.22,1)", fill: "both"
+        }));
+      });
+    }
+
     /* тень от поднимающегося листа: сначала на правой странице, потом на левой */
     const shadeIn = [[0, 0], [0.18, 0.62], [0.46, 0.34], [0.64, 0], [1, 0]];
     const shadeOut = [[0, 0], [0.42, 0], [0.64, 0.3], [0.82, 0.5], [1, 0]];
@@ -275,6 +295,7 @@
     } catch (e) { /* отменено — просто дорисуем состояние */ }
 
     leafA.cancel();
+    edgeShade.forEach((a) => { try { a.cancel(); } catch (e) {} });
     shadeAnims.forEach((a) => { try { a.cancel(); } catch (e) {} });
 
     state = next;

@@ -624,6 +624,18 @@ html[data-layout="single"] .spread__gutter { display: none; }
 
 .leaf__face--back { transform: rotateY(180deg); }
 
+/* притенение у кромки: на 90° страница видна с ребра и рябит муаром */
+.leaf__edge {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0;
+  background: linear-gradient(to right,
+    #0d1128 0%,
+    #12162f 62%,
+    #171c3a 100%);
+}
+
 .leaf__sheen {
   position: absolute;
   inset: 0;
