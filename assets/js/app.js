@@ -51,7 +51,9 @@
 
   const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
   const pad = (n) => String(n).padStart(2, "0");
+  /* большой файл — только для зума, на показ идёт лёгкий 1280 */ 
   const srcOf = (i) => "assets/img/" + PAGES[i].file;
+  const srcSmall = (i) => "assets/img/" + (PAGES[i].s || PAGES[i].file);
 
   let layout = root.dataset.layout === "single" ? "single" : "spread";
   let state = 0;
@@ -66,15 +68,30 @@
   /* ---------------- изображения ---------------- */
 
   const preloads = new Map();
+  const loadedSrc = new Set();
 
+  /* грузим заранее и сразу декодируем: иначе первый показ картинки
+     съедает кадр и переворот дёргается */
   function load(i) {
-    if (i == null || !PAGES[i]) return Promise.resolve();
-    const src = srcOf(i);
+    return loadSrc(srcSmall(i));
+  }
+
+  function loadHi(i) {
+    return loadSrc(srcOf(i));
+  }
+
+  function loadSrc(src) {
+    if (!src) return Promise.resolve();
     let p = preloads.get(src);
     if (p) return p;
     p = new Promise((resolve) => {
       const im = new Image();
-      im.onload = im.onerror = () => resolve();
+      im.decoding = "async";
+      im.onload = () => {
+        loadedSrc.add(src);
+        (im.decode ? im.decode().catch(() => {}) : Promise.resolve()).then(resolve, resolve);
+      };
+      im.onerror = () => resolve();
       im.src = src;
     });
     preloads.set(src, p);
@@ -91,17 +108,26 @@
       return;
     }
     const page = PAGES[idx];
+    const src = srcSmall(idx);
     img.style.backgroundImage = 'url("' + page.ph + '")';
-    if (img.dataset.idx === String(idx)) return;
+    if (img.dataset.idx === String(idx)) {
+      if (loadedSrc.has(src)) img.classList.add("is-loaded");
+      return;
+    }
     img.dataset.idx = String(idx);
     img.alt = page.alt || "";
     img.classList.remove("is-loaded");
-    img.src = srcOf(idx);
-    if (img.complete && img.naturalWidth) img.classList.add("is-loaded");
+    img.src = src;
+    /* страница уже в памяти — показываем сразу, без плавного проявления */
+    if (loadedSrc.has(src) || (img.complete && img.naturalWidth)) img.classList.add("is-loaded");
   }
 
   [el.left, el.right, el.soloImg, soloB].forEach((img) => {
-    img.addEventListener("load", () => img.classList.add("is-loaded"));
+    img.addEventListener("load", () => {
+      const s = img.getAttribute("src");
+      if (s) loadedSrc.add(s);
+      img.classList.add("is-loaded");
+    });
   });
 
   /* ---------------- отрисовка ---------------- */
@@ -178,7 +204,7 @@
   function paintBleed(st) {
     if (layout !== "single" || !BLEED[0]) return;
     const lay = BLEED[bleedFront ^ 1];
-    lay.style.backgroundImage = 'url("' + srcOf(st) + '")';
+    lay.style.backgroundImage = 'url("' + srcSmall(st) + '")';
     lay.classList.add("is-on");
     BLEED[bleedFront].classList.remove("is-on");
     bleedFront ^= 1;
@@ -205,7 +231,12 @@
     const rightIdx = dir > 0 ? (next <= LAST - 1 ? 2 * next : null) : (cur <= LAST - 1 ? 2 * cur : null);
     const leftIdx = dir > 0 ? (cur >= 1 ? 2 * cur - 1 : null) : (next >= 1 ? 2 * next - 1 : null);
 
-    await Promise.all([load(frontIdx), load(backIdx)]);
+    /* сеть не держит переворот: если страница ещё в пути — начинаем сразу
+       с blur-заглушкой, картинка подставится по мере загрузки */
+    const ready = Promise.all([load(frontIdx), load(backIdx)]);
+    if (!loadedSrc.has(srcSmall(frontIdx)) || !loadedSrc.has(srcSmall(backIdx))) {
+      await Promise.race([ready, new Promise((r) => setTimeout(r, 90))]);
+    }
 
     setImg(el.leafFront, frontIdx);
     setImg(el.leafBack, backIdx);
@@ -290,7 +321,11 @@
     busy = true;
     el.book.classList.add("is-fading");
     const reduce = REDUCED;
-    setTimeout(() => {
+    /* заранее тянем страницы цели: иначе после прыжка видна blur-заглушка */
+    const need = target === 0 ? [0] : target === LAST ? [N - 1] : [2 * target - 1, 2 * target];
+    const ready = Promise.all(need.map(load));
+    setTimeout(async () => {
+      await Promise.race([ready, new Promise((r) => setTimeout(r, 520))]);
       state = target;
       if (layout === "spread") paintSpread(target);
       else paintSolo(target, dir || 0);
@@ -408,10 +443,18 @@
     }
   }
 
+  function preloadState(st) {
+    if (layout === "single") { load(st); return; }
+    if (st === 0) { load(0); return; }
+    if (st === LAST) { load(N - 1); return; }
+    load(2 * st - 1);
+    load(2 * st);
+  }
+
   function preloadAround() {
     const list = [];
     if (layout === "spread") {
-      [state - 1, state + 1].forEach((s) => {
+      [state - 2, state - 1, state + 1, state + 2].forEach((s) => {
         if (s < 0 || s > LAST) return;
         if (s === 0) list.push(0);
         else if (s === LAST) list.push(N - 1);
@@ -510,11 +553,15 @@
     z.open = true;
     z.s = layout === "single" ? 1.5 : 1;
     z.x = 0; z.y = 0;
-    el.zoomImg.src = srcOf(idx);
+    el.zoomImg.src = srcSmall(idx);
     el.zoomImg.alt = PAGES[idx].alt || "";
     el.zoom.hidden = false;
     el.app.classList.add("is-zoomed");
     zApply();
+    /* подтягиваем полноразмер и подменяем, когда догрузится */
+    loadHi(idx).then(() => {
+      if (z.open && z.idx === idx) el.zoomImg.src = srcOf(idx);
+    });
     el.zoomClose.focus({ preventScroll: true });
   }
 
@@ -619,7 +666,9 @@
         '<span class="menu__num">' + pad(i + 1) + '</span>' +
         '<span class="menu__title">' + c.title + '</span>' +
         '<span class="menu__pages">' + (c.from != null ? pad(c.from) + " — " + pad(c.to) : (c.kind === "cover" ? "обложка" : "конец")) + '</span>';
+      const pre = () => preloadState(chapterState(i));
       b.addEventListener("click", () => { closeMenu(); goTo(chapterState(i)); });
+      b.addEventListener("pointerenter", pre);
       li.appendChild(b);
       el.menuList.appendChild(li);
 
@@ -629,6 +678,7 @@
       t.setAttribute("aria-label", c.title);
       t.title = c.title;
       t.addEventListener("click", () => goTo(chapterState(i)));
+      t.addEventListener("pointerenter", pre);
       el.ticks.appendChild(t);
     });
   }
@@ -814,7 +864,11 @@
         el.loader.classList.add("is-done");
         setTimeout(() => { el.loader.style.display = "none"; }, 900);
         preloadAround();
-        setTimeout(() => { for (let i = 0; i < N; i++) load(i); }, 1400);
+        setTimeout(() => {
+          for (let i = 0; i < N; i++) load(i);
+          /* постер футажа в конце книги: без этого карточка «прыгает» */
+          loadSrc("assets/img/footage.webp");
+        }, 1400);
       }, REDUCED ? 60 : 240);
     });
   }
