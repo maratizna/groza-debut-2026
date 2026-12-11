@@ -32,7 +32,9 @@
     menu: $("menu"), menuList: $("menuList"), menuClose: $("menuClose"),
     zoom: $("zoom"), zoomStage: $("zoomStage"), zoomImg: $("zoomImg"),
     zoomOut: $("zoomOut"), zoomIn: $("zoomIn"), zoomPct: $("zoomPct"), zoomClose: $("zoomClose"),
-    zoomFab: $("zoomFab"), stage: $("stage"),
+    zoomFab: $("zoomFab"), stage: $("stage"), finale: $("finale"),
+    turnR: document.querySelector(".turnshade--right"),
+    turnL: document.querySelector(".turnshade--left"),
     prevZone: $("prevZone"), nextZone: $("nextZone"), brand: $("brand")
   };
 
@@ -106,6 +108,7 @@
 
   function paintSpread(st) {
     el.book.dataset.state = String(st);
+    el.book.classList.toggle("is-edge", st === 0 || st === LAST);
     if (st === 0) {
       setImg(el.left, null);
       el.leftFig.classList.add("is-empty");
@@ -129,6 +132,7 @@
 
   function paintSolo(st, dir) {
     el.book.dataset.state = String(st);
+    el.book.classList.toggle("is-edge", st === 0 || st === maxState());
     const incoming = SOLO[soloFront ^ 1];
     const outgoing = SOLO[soloFront];
 
@@ -217,6 +221,13 @@
     el.leaf.style.transform = "rotateY(" + from + "deg)";
     void el.leaf.offsetWidth;
 
+    /* тень под книгой начинаем переводить одновременно со сдвигом книги */
+    if (cur === 0) el.book.classList.remove("is-edge");
+    if (next === LAST) {
+      if (REDUCED) el.book.classList.add("is-edge");
+      else setTimeout(() => el.book.classList.add("is-edge"), 320);
+    }
+
     const dur = REDUCED ? 1 : 780;
     const leafA = el.leaf.animate(
       [{ transform: "rotateY(" + from + "deg)" }, { transform: "rotateY(" + to + "deg)" }],
@@ -239,12 +250,27 @@
       );
     }
 
+    /* тень от поднимающегося листа: сначала на правой странице, потом на левой */
+    const shadeIn = [[0, 0], [0.18, 0.62], [0.46, 0.34], [0.64, 0], [1, 0]];
+    const shadeOut = [[0, 0], [0.42, 0], [0.64, 0.3], [0.82, 0.5], [1, 0]];
+    const shades = (dir > 0
+      ? [[el.turnR, shadeIn], [el.turnL, shadeOut]]
+      : [[el.turnL, shadeIn], [el.turnR, shadeOut]]
+    ).filter((s) => s[0]);
+
+    const shadeAnims = REDUCED ? [] : shades.map(([node, frames]) =>
+      node.animate(frames.map(([offset, opacity]) => ({ offset, opacity })), {
+        duration: dur, easing: "linear", fill: "both"
+      })
+    );
+
     try {
       await leafA.finished;
     } catch (e) { /* отменено — просто дорисуем состояние */ }
 
     leafA.cancel();
     if (slideA) slideA.cancel();
+    shadeAnims.forEach((a) => { try { a.cancel(); } catch (e) {} });
 
     state = next;
     if (layout === "spread") paintSpread(next);
@@ -352,6 +378,7 @@
     el.folioText.textContent = folioLabel();
 
     const edge = state === 0 || state === maxState();
+    el.app.classList.toggle("is-end", state === maxState());
     el.folioAction.hidden = !edge;
     if (edge) {
       el.folioAction.innerHTML = (state === 0 ? "Открыть книгу" : "В начало") +

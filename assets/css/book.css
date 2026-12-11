@@ -193,7 +193,7 @@ html[data-layout="single"] .bleed { opacity: 1; }
 }
 
 .brand__sub {
-  font-size: 11px;
+  font-size: 12px;
   letter-spacing: .18em;
   text-transform: uppercase;
   color: rgba(236, 229, 238, .44);
@@ -369,7 +369,8 @@ html[data-layout="single"] .iconbtn__single { display: none; }
   display: inline-flex;
   align-items: center;
   gap: 9px;
-  padding: 0;
+  padding: 5px 0;
+  margin: -5px 0;
   border: 0;
   background: none;
   font: inherit;
@@ -642,6 +643,40 @@ html[data-layout="single"] .spread__gutter { display: none; }
   filter: blur(16px);
   backface-visibility: hidden;
 }
+
+/* тень от переворачиваемого листа на открывающейся странице */
+.turnshade {
+  position: absolute;
+  top: 3%;
+  bottom: 3%;
+  width: 50%;
+  z-index: 3;
+  pointer-events: none;
+  opacity: 0;
+  will-change: opacity;
+}
+
+.turnshade--right {
+  left: 50%;
+  background: linear-gradient(to right,
+    rgba(2, 4, 12, .42) 0%,
+    rgba(2, 4, 12, .26) 22%,
+    rgba(2, 4, 12, .1) 52%,
+    rgba(2, 4, 12, .02) 78%,
+    rgba(2, 4, 12, 0) 100%);
+}
+
+.turnshade--left {
+  right: 50%;
+  background: linear-gradient(to left,
+    rgba(2, 4, 12, .42) 0%,
+    rgba(2, 4, 12, .26) 22%,
+    rgba(2, 4, 12, .1) 52%,
+    rgba(2, 4, 12, .02) 78%,
+    rgba(2, 4, 12, 0) 100%);
+}
+
+html[data-layout="single"] .turnshade { display: none; }
 
 /* ---------- кнопка приближения ---------- */
 
@@ -972,19 +1007,22 @@ html[data-layout="single"] .spread__gutter { display: none; }
   .navbtn { width: 34px; height: 34px; }
   .dock__center { min-width: 0; gap: 7px; }
   .ticks { gap: 3px; }
-  .tick { width: 23px; height: 23px; }
+  .tick { width: 24px; height: 24px; }
   .tick::before { width: 7px; }
   .tick.is-active::before { width: 13px; }
-  .folio { font-size: 11.5px; letter-spacing: .11em; }
-  .folio-action { font-size: 11.5px; letter-spacing: .11em; }
+  .folio { font-size: 12px; letter-spacing: .1em; }
+  .folio-action { font-size: 12px; letter-spacing: .1em; }
 
   .menu { padding: 22px 18px; }
   .menu__title { font-size: clamp(22px, 6vw, 28px); }
 }
 
-/* на телефоне переключать нечего: разворот там не помещается */
+/* на телефоне разворот из двух страниц тоже доступен — он просто компактнее */
 @media (max-width: 899px) {
-  .iconbtn--mode { display: none; }
+  html[data-layout="spread"] {
+    --page-size: min(calc((100vw - 26px) / 2), calc(100dvh - clamp(168px, 21vh, 236px)), 460px);
+  }
+  .zoomfab { width: 30px; height: 30px; }
 }
 
 @media (max-width: 374px) {
@@ -1000,20 +1038,151 @@ html[data-layout="single"] .spread__gutter { display: none; }
   .stage { padding: 58px 12px 84px; }
 }
 
+/* ---------- футаж показа ---------- */
+
+.finale {
+  position: absolute;
+  z-index: 7;
+  display: flex;
+  gap: 13px;
+  text-decoration: none;
+  color: inherit;
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity .6s var(--ease) .1s, transform .7s var(--ease-soft) .1s;
+}
+
+#app.is-end .finale { opacity: 1; visibility: visible; }
+
+html[data-layout="spread"] .finale {
+  left: calc(50% + var(--page-size) / 2 + clamp(18px, 2.4vw, 38px));
+  top: 50%;
+  translate: 0 -50%;
+  width: clamp(200px, 20vw, 288px);
+  max-width: calc(50% - var(--page-size) / 2 - 28px);
+  flex-direction: column;
+}
+
+html[data-layout="single"] .finale {
+  left: 50%;
+  bottom: clamp(104px, 14vh, 140px);
+  translate: -50% 0;
+  width: min(348px, calc(100vw - 36px));
+  flex-direction: row;
+  align-items: center;
+}
+
+.finale__poster {
+  position: relative;
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  overflow: hidden;
+  border-radius: 2px;
+  background: var(--navy);
+  box-shadow: 0 16px 38px rgba(2, 4, 12, .5);
+}
+
+.finale__poster img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  opacity: .94;
+  transition: transform .8s var(--ease-soft), opacity .4s var(--ease);
+}
+
+.finale:hover .finale__poster img,
+.finale:focus-visible .finale__poster img { transform: scale(1.045); opacity: 1; }
+
+.finale__play {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  translate: -50% -50%;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  padding-left: 2px;
+  border-radius: 50%;
+  color: #14162a;
+  background: rgba(243, 199, 194, .95);
+  box-shadow: 0 6px 22px rgba(2, 4, 12, .45);
+  transition: background .3s var(--ease), transform .4s var(--ease-soft);
+}
+
+.finale:hover .finale__play { transform: scale(1.06); background: var(--pink); }
+
+.finale__body { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+
+.finale__kicker {
+  font-family: var(--serif);
+  font-size: 10px;
+  letter-spacing: .24em;
+  text-transform: uppercase;
+  color: rgba(236, 229, 238, .6);
+}
+
+.finale__title {
+  font-family: var(--serif);
+  font-size: 17px;
+  letter-spacing: .03em;
+  color: var(--pink);
+  padding-bottom: 5px;
+  border-bottom: 1px solid rgba(243, 199, 194, .26);
+  transition: border-color .3s var(--ease);
+}
+
+.finale:hover .finale__title { border-color: rgba(243, 199, 194, .55); }
+
+.finale__meta {
+  font-family: var(--serif);
+  font-size: 11px;
+  letter-spacing: .1em;
+  color: rgba(236, 229, 238, .42);
+}
+
+@media (max-width: 899px) {
+  html[data-layout="spread"] .finale,
+  html[data-layout="single"] .finale {
+    left: 50%;
+    top: auto;
+    bottom: clamp(98px, 13vh, 132px);
+    translate: -50% 0;
+    width: min(348px, calc(100vw - 34px));
+    max-width: none;
+    flex-direction: row;
+    align-items: center;
+    gap: 12px;
+  }
+
+  .finale__poster { width: 116px; flex: none; }
+  .finale__title { font-size: 14.5px; }
+  .finale__meta { display: none; }
+}
+
 /* ---------- состояния книги ---------- */
 
 html[data-layout="spread"] .book[data-state="0"] { --shift: -25%; }
 html[data-layout="spread"] .book[data-state="8"] { --shift: 25%; }
 
-/* тень и «пол» следуют за видимой половиной */
+/* тень и «пол»: две пары, перекрёстное затухание — геометрия не двигается */
 .book__shadow,
-.book__floor { transition: left .55s var(--ease-soft), right .55s var(--ease-soft), opacity .5s var(--ease); }
+.book__floor { transition: opacity .62s var(--ease); }
 
-html[data-layout="spread"] .book[data-state="0"] .book__shadow,
-html[data-layout="spread"] .book[data-state="8"] .book__shadow { left: 46%; right: -3%; top: 5%; bottom: -8%; }
+.book__shadow--solo { left: 24%; right: 24%; top: 5%; bottom: -8%; opacity: 0; }
+.book__floor--solo { left: 26%; right: 26%; opacity: 0; }
 
-html[data-layout="spread"] .book[data-state="0"] .book__floor,
-html[data-layout="spread"] .book[data-state="8"] .book__floor { left: 50%; right: 0; }
+/* обложка и задник: тень уходит под одну видимую страницу */
+.book.is-edge .book__shadow { opacity: 0; }
+.book.is-edge .book__shadow--solo { opacity: .78; }
+.book.is-edge .book__floor { opacity: 0; }
+.book.is-edge .book__floor--solo { opacity: .8; }
+
+/* в режиме одной страницы книга и так в одну страницу */
+html[data-layout="single"] .book__shadow--solo,
+html[data-layout="single"] .book__floor--solo { display: none; }
 
 /* на обложке и заднике внешний край стопки не нужен — половина книги пуста */
 html[data-layout="spread"] .book[data-state="0"] .spread::before,
